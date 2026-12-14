@@ -1,6 +1,4 @@
 import base64
-import hashlib
-import hmac
 import io
 import json
 import uuid
@@ -10,16 +8,14 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
-from pydantic import SecretStr
 from security_helpers import privileged_user
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from harambeeone_api import strimz_support, support, support_assistants
+from harambeeone_api import support, support_assistants
 from harambeeone_api.auth import AuthenticatedUser, get_current_user
-from harambeeone_api.config import get_settings
 from harambeeone_api.database import Base, get_session
 from harambeeone_api.main import app
 from harambeeone_api.models import (
@@ -43,9 +39,6 @@ from harambeeone_api.models import (
     SchoolMembership,
     SettlementAnchor,
     SolanaDonationIntent,
-    StrimzChargeEvidence,
-    StrimzSponsorship,
-    StrimzWebhookEvent,
     Student,
     StudentFeeAssignment,
     StudentRequirement,
@@ -58,7 +51,6 @@ from harambeeone_api.models import (
     SupportReferral,
 )
 from harambeeone_api.solana_payments import VerifiedSolanaTransfer
-from harambeeone_api.strimz_payments import StrimzPlan
 from harambeeone_api.support_notifications import emit_support_notification
 
 
@@ -1509,139 +1501,62 @@ def test_solana_intent_cannot_be_manually_posted(support_workspace) -> None:
         assert session.get(SupportPledge, pledge_id).status == "pending"
 
 
-def test_signed_strimz_charge_posts_once_to_verified_obligation(
-    support_workspace, monkeypatch
-) -> None:
+def test_retired_payment_destination_is_not_offered(support_workspace) -> None:
     engine, _user_id, ids, client = support_workspace
     _case_id, code = create_reviewed_campaign(client, ids)
-    merchant = "0x" + "a" * 40
-    payer = "0x" + "b" * 40
-    settings = get_settings()
-    monkeypatch.setattr(settings, "strimz_secret_key", SecretStr("sk_test_example"))
-    monkeypatch.setattr(settings, "strimz_webhook_secret", SecretStr("whsec_example"))
-    monkeypatch.setattr(settings, "strimz_merchant_wallet", merchant)
     with Session(engine) as session:
         destination = SupportPaymentDestination(
             school_id=ids["school"],
             channel="strimz",
-            label="Monthly USDC sponsorship",
-            provider_name="Strimz",
+            label="Historical recurring destination",
+            provider_name="Retired provider",
             account_name="Trust Academy",
-            account_reference=merchant,
-            instructions="Use the protected Arc testnet checkout.",
+            account_reference="0x" + "a" * 40,
+            instructions="Historical evidence only; no new payments.",
             verification_status="verified",
             created_by="owner@example.com",
-            verified_by="owner@example.com",
-            verified_at=datetime.now(UTC),
         )
         session.add(destination)
         session.commit()
         destination_id = destination.id
-    monkeypatch.setattr(
-        strimz_support,
-        "create_subscription_plan",
-        lambda **_kwargs: StrimzPlan(
-            id="plan_test_123",
-            amount="27027027",
-            currency="USDC",
-            status="active",
-            checkout_url="https://checkout.strimz.finance/sub/plan_test_123",
-        ),
+    campaign = client.get(f"/api/v1/support/public/campaigns/{code}")
+    assert campaign.status_code == 200
+    assert all(
+        item["id"] != str(destination_id)
+        for item in campaign.json()["payment_destinations"]
     )
-    created = client.post(
-        f"/api/v1/support/public/campaigns/{code}/strimz-sponsorships",
+    school_destinations = client.get(
+        "/api/v1/support/payment-destinations",
+        params={"school_id": str(ids["school"])},
+    )
+    assert school_destinations.status_code == 200
+    assert all(item["id"] != str(destination_id) for item in school_destinations.json())
+    new_destination = client.post(
+        "/api/v1/support/payment-destinations",
+        json={
+            "school_id": str(ids["school"]),
+            "channel": "strimz",
+            "label": "Retired rail",
+            "provider_name": "Retired provider",
+            "account_name": "Trust Academy",
+            "account_reference": "0x" + "b" * 40,
+            "instructions": "No new subscriptions are allowed here.",
+        },
+    )
+    assert new_destination.status_code == 422
+    pledge = client.post(
+        f"/api/v1/support/public/campaigns/{code}/pledges",
         json={
             "payment_destination_id": str(destination_id),
-            "idempotency_key": "strimz-checkout-0001",
-            "donor_display_name": "Monthly sponsor",
-            "monthly_amount_ugx": 100000,
+            "idempotency_key": "retired-channel-test-001",
+            "external_reference": "legacy-001",
+            "amount": 100,
         },
     )
-    assert created.status_code == 201, created.text
-    assert created.json()["checkout_url"].endswith("/sub/plan_test_123")
-    event = {
-        "id": "evt_charge_123",
-        "type": "subscription.charged",
-        "apiVersion": "2026-11-29",
-        "mode": "test",
-        "createdAt": datetime.now(UTC).isoformat(),
-        "data": {
-            "subscription": {
-                "id": "sub_test_123",
-                "planId": "plan_test_123",
-                "payerAddress": payer,
-                "amount": "27027027",
-                "currency": "USDC",
-            },
-            "charge": {
-                "id": "charge_test_123",
-                "subscriptionId": "sub_test_123",
-                "status": "succeeded",
-                "amount": "27027027",
-                "currency": "USDC",
-                "onchainTxHash": "0x" + "c" * 64,
-            },
-            "transaction": {
-                "id": "txn_test_123",
-                "kind": "subscription_charge",
-                "status": "confirmed",
-                "subscriptionId": "sub_test_123",
-                "subscriptionChargeId": "charge_test_123",
-                "amount": "27027027",
-                "feeAmount": "135135",
-                "netAmount": "26891892",
-                "currency": "USDC",
-                "payerAddress": payer,
-                "merchantAddress": merchant,
-                "onchainTxHash": "0x" + "c" * 64,
-                "blockNumber": 12345,
-                "blockTimestamp": datetime.now(UTC).isoformat(),
-            },
-        },
-    }
-    raw = json.dumps(event, separators=(",", ":")).encode()
-    timestamp = int(datetime.now(UTC).timestamp())
-    signature = hmac.new(
-        b"whsec_example",
-        str(timestamp).encode() + b"." + raw,
-        hashlib.sha256,
-    ).hexdigest()
-    headers = {
-        "Content-Type": "application/json",
-        "strimz-signature": f"t={timestamp},v1={signature}",
-        "x-strimz-delivery-id": "delivery_test_123",
-    }
-    posted = client.post(
-        "/api/v1/support/integrations/strimz/webhook",
-        content=raw,
-        headers=headers,
-    )
-    replay = client.post(
-        "/api/v1/support/integrations/strimz/webhook",
-        content=raw,
-        headers=headers,
-    )
-    assert posted.status_code == replay.status_code == 200, posted.text
-    assert posted.json()["allocated"] is True
-    assert replay.json()["duplicate"] is True
+    assert pledge.status_code == 422
+    assert client.post("/api/v1/support/integrations/strimz/webhook").status_code == 404
     with Session(engine) as session:
-        assert session.scalar(select(func.count(Payment.id))) == 1
-        assert session.scalar(select(func.count(StrimzSponsorship.id))) == 1
-        assert session.scalar(select(func.count(StrimzWebhookEvent.id))) == 1
-        evidence = session.scalar(select(StrimzChargeEvidence))
-        anchor = session.scalar(select(SettlementAnchor))
-        assert evidence.status == "allocated"
-        assert evidence.onchain_tx_hash == "0x" + "c" * 64
-        assert anchor.network == "arc-testnet"
-        assert anchor.transaction_signature == evidence.onchain_tx_hash
-        assert anchor.confirmation_slot == 12345
-        balance = session.scalar(
-            select(func.sum(LedgerEntry.amount)).where(
-                LedgerEntry.student_id == ids["student"],
-                LedgerEntry.period_id == ids["period"],
-            )
-        )
-        assert balance == Decimal("400000.00")
+        assert session.get(SupportPaymentDestination, destination_id) is not None
 
 
 def test_guardian_started_campaign_keeps_photo_private_until_owner_approval(
