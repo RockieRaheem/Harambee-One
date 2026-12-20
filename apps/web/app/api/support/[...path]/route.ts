@@ -17,6 +17,9 @@ async function forward(request: NextRequest, context: RouteContext) {
     method: request.method,
     headers,
     body: request.method === 'POST' ? await request.arrayBuffer() : undefined,
+    signal: suffix.includes('/stellar-intents/') && suffix.endsWith('/confirm')
+      ? AbortSignal.timeout(30_000)
+      : undefined,
   });
   return new NextResponse(response.body, {
     status: response.status,

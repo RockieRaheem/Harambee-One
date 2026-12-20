@@ -5,10 +5,13 @@
   "scripts": {
     "dev": "node scripts/next-with-root-env.mjs dev --turbopack",
     "build": "node scripts/next-with-root-env.mjs build",
+    "stellar:smoke": "node scripts/stellar-testnet-smoke.mjs",
     "start": "node scripts/next-with-root-env.mjs start",
     "lint": "eslint ."
   },
   "dependencies": {
+    "@stellar/freighter-api": "6.0.2",
+    "@stellar/stellar-sdk": "17.5.0",
     "@supabase/ssr": "0.12.7",
     "@supabase/supabase-js": "2.116.0",
     "lucide-react": "^0.468.0",

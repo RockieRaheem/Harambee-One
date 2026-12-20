@@ -2215,7 +2215,7 @@ class SupportPaymentDestination(Base):
     __table_args__ = (
         UniqueConstraint("school_id", "channel", "account_reference"),
         CheckConstraint(
-            "channel in ('schoolpay','bank','mobile_money','solana','strimz')",
+            "channel in ('schoolpay','bank','mobile_money','solana','strimz','stellar')",
             name="ck_support_payment_destinations_channel",
         ),
         CheckConstraint(
@@ -2268,6 +2268,34 @@ class SolanaDonationIntent(Base):
     transaction_signature: Mapped[str | None] = mapped_column(String(128), unique=True)
     confirmation_slot: Mapped[int | None] = mapped_column(BigInteger)
     transaction_block_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class StellarDonationIntent(Base):
+    __tablename__ = "stellar_donation_intents"
+    __table_args__ = (
+        CheckConstraint("expected_stroops > 0", name="ck_stellar_intents_stroops"),
+        CheckConstraint(
+            "status in ('created','confirmed','expired')", name="ck_stellar_intents_status"
+        ),
+        Index("ix_stellar_intents_status_expiry", "status", "expires_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    pledge_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("support_pledges.id", ondelete="RESTRICT"), unique=True, index=True
+    )
+    sender_address: Mapped[str] = mapped_column(String(56))
+    recipient_address: Mapped[str] = mapped_column(String(56))
+    expected_stroops: Mapped[int] = mapped_column(BigInteger)
+    quote_ugx_per_xlm: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    memo: Mapped[str] = mapped_column(String(28), unique=True)
+    status: Mapped[str] = mapped_column(String(16), default="created")
+    transaction_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+    ledger: Mapped[int | None] = mapped_column(BigInteger)
+    transaction_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

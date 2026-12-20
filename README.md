@@ -30,6 +30,12 @@ redeployed; verify the deployed build separately before demonstrating it.
 
 ### Verification history
 
+- On 2026-12-20, Stellar testnet checkout and independent payment-proof checks
+  passed 163 backend tests, including negative proof cases; Ruff, web ESLint,
+  TypeScript validation, and the optimized web build passed locally. A
+  separate opt-in isolated API test sent real test XLM and verified the
+  receipt, learner-ledger credit, and campaign progress. The hosted migration
+  and browser-wallet journey remain unverified.
 - On 2026-12-20, the retired checkout was removed from active API, web,
   configuration, and dependencies. All 150 backend tests, Ruff, web ESLint,
   TypeScript validation, and the optimized web build passed locally.
@@ -65,6 +71,7 @@ The active product serves the school bursar and the minimum learner, guardian, a
 - Guardian invitations, scoped consent, learner-assent handling, and consent withdrawal.
 - Optional privacy-minimized Gemma review with mandatory human publication approval.
 - Public campaign discovery, pledge tracking, verified settlement posting, and redacted outcomes.
+- Optional Stellar testnet checkout: Freighter can sign directly, or any testnet-capable wallet can send the exact XLM payment and provide its transaction hash; the server verifies the chain proof before posting the school receipt, learner credit, and campaign progress.
 
 ### Deferred
 
@@ -112,6 +119,29 @@ School identifies a real overdue obligation
   -> Payment, allocation, ledger credit, receipt, and audit event post together
   -> Donor and guardian receive privacy-safe status and outcome information
 ```
+
+### Stellar testnet donation demo
+
+Follow [the controlled demo checklist](docs/STELLAR_DEMO.md) before enabling
+the feature against any hosted school database.
+
+The school owner registers a dedicated Stellar testnet G-address under Support
+payment destinations and separately confirms that the institution controls it.
+With `STELLAR_TESTNET_ENABLED=true`, a donor can connect Freighter on testnet
+or use another wallet that supports Stellar Testnet native-XLM payments with
+a text memo. The server issues a 30-minute checkout with an exact XLM amount
+and anonymous memo. An external-wallet donor sends that exact payment and
+enters its transaction hash. After either wallet submits, the server checks the
+official Horizon testnet passphrase, transaction success, one native payment,
+sender, recipient, amount, memo, and time window. Only verified proof posts
+the official receipt and learner-ledger credit; the public progress bar reads
+that verified ledger-backed total. Confirmation retries are idempotent.
+
+This is **testnet only**. The fixed quote is for demonstration, not an exchange
+rate or real-money price. Test XLM has no monetary value. Do not fund or deploy
+this as a production donation rail without a regulated settlement model,
+independent security review, live FX controls, wallet-ownership proof, and
+an operational recovery process for payments sent but not immediately posted.
 
 Campaign money must never be sent to a guardian or learner. A target cannot exceed the associated live obligation, pending pledges do not count as funded, and public responses must not expose learner or guardian identity.
 

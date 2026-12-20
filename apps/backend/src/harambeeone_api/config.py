@@ -1,3 +1,4 @@
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -40,8 +41,15 @@ class Settings(BaseSettings):
     supabase_publishable_key: str = Field(alias="NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY")
     gemini_api_key: str | None = Field(default=None, alias="GEMINI_API_KEY")
     gemma_model: str = Field(default="gemma-4-26b-a4b-it", alias="GEMMA_MODEL")
+    stellar_testnet_enabled: bool = False
+    stellar_horizon_url: AnyHttpUrl = Field(
+        default="https://horizon-testnet.stellar.org", validate_default=True
+    )
+    stellar_demo_ugx_per_xlm: Decimal = Field(default=Decimal("750000"), gt=0)
     @model_validator(mode="after")
     def validate_database_transport(self) -> "Settings":
+        if self.stellar_horizon_url.scheme != "https":
+            raise ValueError("STELLAR_HORIZON_URL must use HTTPS")
         if not self.database_url.startswith("postgresql+psycopg://"):
             raise ValueError("DATABASE_URL must use the postgresql+psycopg driver")
         if not self.migration_database_url.startswith("postgresql+psycopg://"):

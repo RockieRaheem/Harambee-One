@@ -3,8 +3,8 @@ import binascii
 import hashlib
 import json
 import uuid
-from datetime import UTC, date, datetime
-from decimal import Decimal
+from datetime import UTC, date, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request
@@ -35,6 +35,7 @@ from harambeeone_api.models import (
     Requirement,
     School,
     SettlementAnchor,
+    StellarDonationIntent,
     Student,
     StudentRequirement,
     SupportAiReview,
@@ -55,6 +56,8 @@ from harambeeone_api.schemas import (
     GuardianCampaignMediaSubmit,
     GuardianSupportCaseSave,
     GuardianSupportReferralCreate,
+    StellarIntentConfirm,
+    StellarIntentCreate,
     SupportAiReviewCreate,
     SupportAttestationCreate,
     SupportAttestationReview,
@@ -71,6 +74,12 @@ from harambeeone_api.schemas import (
     SupportReferralConsent,
     SupportReferralCreate,
 )
+from harambeeone_api.stellar_payments import (
+    STROOPS_PER_XLM,
+    StellarProof,
+    valid_account,
+    verify_stellar_payment,
+)
 from harambeeone_api.support_assistants import (
     finish_assistant_usage,
     gemma_response_text,
@@ -82,7 +91,8 @@ from harambeeone_api.support_media import CampaignMediaError, sanitize_campaign_
 from harambeeone_api.support_notifications import emit_support_notification
 
 router = APIRouter(prefix="/api/v1/support", tags=["learner support"])
-ACTIVE_PAYMENT_CHANNELS = ("schoolpay", "bank", "mobile_money")
+MANUAL_PAYMENT_CHANNELS = ("schoolpay", "bank", "mobile_money")
+ACTIVE_PAYMENT_CHANNELS = (*MANUAL_PAYMENT_CHANNELS, "stellar")
 
 PRIVACY_NOTICE_VERSION = "2026-11-v2"
 PRIVACY_NOTICE = (
@@ -554,7 +564,10 @@ def _public_payload(session: Session, support_case: SupportCase, *, detail: bool
         .where(
             SupportPaymentDestination.school_id == support_case.school_id,
             SupportPaymentDestination.verification_status == "verified",
-            SupportPaymentDestination.channel.in_(ACTIVE_PAYMENT_CHANNELS),
+            SupportPaymentDestination.channel.in_(
+                ACTIVE_PAYMENT_CHANNELS if get_settings().stellar_testnet_enabled
+                else MANUAL_PAYMENT_CHANNELS
+            ),
         )
         .order_by(SupportPaymentDestination.channel, SupportPaymentDestination.label)
     ).all()
@@ -620,7 +633,7 @@ def _create_pledge(
             SupportPaymentDestination.verification_status == "verified",
         )
     )
-    if destination is None or destination.channel not in ACTIVE_PAYMENT_CHANNELS:
+    if destination is None or destination.channel not in MANUAL_PAYMENT_CHANNELS:
         raise HTTPException(status_code=422, detail="Choose a verified school payment destination")
     _refresh_case_target(session, support_case, "system:pledge-check")
     if support_case.status != "published":
@@ -1653,6 +1666,247 @@ def get_public_campaign_media(public_code: str, session: Session = Depends(get_s
     )
 
 
+def _stellar_intent_payload(pledge: SupportPledge, intent: StellarDonationIntent) -> dict:
+    return {
+        "public_reference": pledge.public_reference,
+        "status": pledge.status,
+        "amount_ugx": pledge.amount,
+        "sender_address": intent.sender_address,
+        "recipient_address": intent.recipient_address,
+        "amount_xlm": f"{Decimal(intent.expected_stroops) / STROOPS_PER_XLM:.7f}",
+        "memo": intent.memo,
+        "network": "testnet",
+        "expires_at": intent.expires_at,
+        "transaction_hash": intent.transaction_hash,
+    }
+
+
+def _expire_stellar_checkouts(session: Session, case_id: uuid.UUID) -> None:
+    now = datetime.now(UTC)
+    rows = session.execute(
+        select(StellarDonationIntent, SupportPledge)
+        .join(SupportPledge, SupportPledge.id == StellarDonationIntent.pledge_id)
+        .where(
+            SupportPledge.case_id == case_id,
+            SupportPledge.status == "pending",
+            StellarDonationIntent.status == "created",
+            StellarDonationIntent.expires_at < now,
+        )
+        .with_for_update()
+    ).all()
+    for intent, pledge in rows:
+        intent.status = "expired"
+        pledge.status = "rejected"
+        pledge.rejection_reason = "Testnet checkout expired before confirmation"
+
+
+@router.post(
+    "/public/campaigns/{public_code}/stellar-intents",
+    status_code=status.HTTP_201_CREATED,
+)
+def create_public_stellar_intent(
+    public_code: str,
+    payload: StellarIntentCreate,
+    session: Session = Depends(get_session),
+):
+    settings = get_settings()
+    if not settings.stellar_testnet_enabled:
+        raise HTTPException(status_code=404, detail="Stellar testnet checkout is disabled")
+    if not valid_account(payload.sender_address):
+        raise HTTPException(status_code=422, detail="Enter a valid Stellar sender address")
+    support_case = session.scalar(
+        select(SupportCase)
+        .where(SupportCase.public_code == public_code.upper(), SupportCase.status == "published")
+        .with_for_update()
+    )
+    if support_case is None:
+        raise HTTPException(status_code=404, detail="Open campaign not found")
+    require_pilot_feature(support_case.school_id, "public_campaign")
+    _expire_stellar_checkouts(session, support_case.id)
+    existing = session.scalar(
+        select(SupportPledge).where(
+            SupportPledge.case_id == support_case.id,
+            SupportPledge.idempotency_key == payload.idempotency_key.strip(),
+        )
+    )
+    if existing:
+        intent = session.scalar(
+            select(StellarDonationIntent).where(StellarDonationIntent.pledge_id == existing.id)
+        )
+        if (
+            intent is None
+            or existing.amount != payload.amount
+            or existing.payment_destination_id != payload.payment_destination_id
+            or intent.sender_address != payload.sender_address
+        ):
+            raise HTTPException(status_code=409, detail="This checkout key was already used")
+        session.commit()
+        return _stellar_intent_payload(existing, intent)
+    destination = session.scalar(
+        select(SupportPaymentDestination).where(
+            SupportPaymentDestination.id == payload.payment_destination_id,
+            SupportPaymentDestination.school_id == support_case.school_id,
+            SupportPaymentDestination.verification_status == "verified",
+            SupportPaymentDestination.channel == "stellar",
+        )
+    )
+    if destination is None or not valid_account(destination.account_reference):
+        raise HTTPException(status_code=422, detail="Choose a verified school Stellar wallet")
+    _refresh_case_target(session, support_case, "system:stellar-checkout")
+    if support_case.status != "published":
+        session.commit()
+        raise HTTPException(status_code=409, detail="Campaign no longer accepts support")
+    available = max(
+        support_case.target_amount - _money_total(session, support_case.id, "pending", "verified"),
+        Decimal("0"),
+    )
+    if payload.amount > available:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Contribution exceeds the remaining campaign amount of UGX {available:,.0f}",
+        )
+    expected_stroops = int(
+        (payload.amount / settings.stellar_demo_ugx_per_xlm * STROOPS_PER_XLM).quantize(
+            Decimal("1"), rounding=ROUND_HALF_UP
+        )
+    )
+    if expected_stroops < 1:
+        raise HTTPException(status_code=422, detail="Amount is below one Stellar stroop")
+    pledge = SupportPledge(
+        case_id=support_case.id,
+        school_id=support_case.school_id,
+        payment_destination_id=destination.id,
+        idempotency_key=payload.idempotency_key.strip(),
+        public_reference=f"HSP-{uuid.uuid4().hex[:16].upper()}",
+        external_reference=f"STELLAR-INTENT-{uuid.uuid4().hex}",
+        donor_display_name=(payload.donor_display_name or "").strip() or None,
+        amount=payload.amount,
+        currency=support_case.currency,
+    )
+    session.add(pledge)
+    session.flush()
+    now = datetime.now(UTC)
+    intent = StellarDonationIntent(
+        pledge_id=pledge.id,
+        sender_address=payload.sender_address,
+        recipient_address=destination.account_reference,
+        expected_stroops=expected_stroops,
+        quote_ugx_per_xlm=settings.stellar_demo_ugx_per_xlm,
+        memo=f"H1:{pledge.public_reference}",
+        created_at=now,
+        expires_at=now + timedelta(minutes=30),
+    )
+    session.add(intent)
+    session.add(
+        AuditEvent(
+            school_id=support_case.school_id,
+            entity_type="support_pledge",
+            entity_id=pledge.id,
+            action="stellar_intent_created",
+            actor="public:donor",
+            summary=f"Created testnet checkout {pledge.public_reference}",
+        )
+    )
+    try:
+        session.commit()
+    except IntegrityError as error:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="Checkout could not be reserved") from error
+    return _stellar_intent_payload(pledge, intent)
+
+
+@router.post(
+    "/public/campaigns/{public_code}/stellar-intents/{public_reference}/confirm"
+)
+def confirm_public_stellar_intent(
+    public_code: str,
+    public_reference: str,
+    payload: StellarIntentConfirm,
+    session: Session = Depends(get_session),
+):
+    if not get_settings().stellar_testnet_enabled:
+        raise HTTPException(status_code=404, detail="Stellar testnet checkout is disabled")
+    support_case = session.scalar(
+        select(SupportCase).where(SupportCase.public_code == public_code.upper())
+    )
+    if support_case is None:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+    require_pilot_feature(support_case.school_id, "public_campaign")
+    pledge = session.scalar(
+        select(SupportPledge).where(
+            SupportPledge.case_id == support_case.id,
+            SupportPledge.public_reference == public_reference.upper(),
+        )
+    )
+    intent = (
+        session.scalar(
+            select(StellarDonationIntent).where(StellarDonationIntent.pledge_id == pledge.id)
+        )
+        if pledge else None
+    )
+    if pledge is None or intent is None:
+        raise HTTPException(status_code=404, detail="Checkout not found")
+    digest = payload.transaction_hash.lower()
+    if intent.status == "confirmed":
+        if intent.transaction_hash != digest:
+            raise HTTPException(status_code=409, detail="Checkout already used")
+        payment = session.get(Payment, pledge.payment_id) if pledge.payment_id else None
+        return {"status": pledge.status, "receipt_no": payment.receipt_no if payment else None}
+    if pledge.status not in ("pending", "rejected") or intent.status not in ("created", "expired"):
+        raise HTTPException(status_code=409, detail="Checkout cannot be confirmed")
+    pledge_id = pledge.id
+    proof = verify_stellar_payment(
+        transaction_hash=digest,
+        sender=intent.sender_address,
+        recipient=intent.recipient_address,
+        stroops=intent.expected_stroops,
+        memo=intent.memo,
+        created_after=intent.created_at,
+        expires_at=intent.expires_at,
+    )
+    session.rollback()  # Release the read transaction before locking settlement rows.
+    pledge = session.scalar(
+        select(SupportPledge).where(SupportPledge.id == pledge_id).with_for_update()
+    )
+    intent = session.scalar(
+        select(StellarDonationIntent)
+        .where(StellarDonationIntent.pledge_id == pledge_id)
+        .with_for_update()
+    )
+    if intent.status == "confirmed":
+        if intent.transaction_hash != digest:
+            raise HTTPException(status_code=409, detail="Checkout already used")
+        payment = session.get(Payment, pledge.payment_id) if pledge.payment_id else None
+        return {"status": pledge.status, "receipt_no": payment.receipt_no if payment else None}
+    if pledge.status not in ("pending", "rejected") or intent.status not in ("created", "expired"):
+        raise HTTPException(status_code=409, detail="Checkout cannot be confirmed")
+    if session.scalar(
+        select(StellarDonationIntent.id).where(
+            StellarDonationIntent.transaction_hash == digest,
+            StellarDonationIntent.id != intent.id,
+        )
+    ):
+        raise HTTPException(status_code=409, detail="Transaction already used")
+    pledge.status = "pending"
+    pledge.rejection_reason = None
+    pledge.external_reference = digest
+    intent.transaction_hash = digest
+    intent.transaction_time = proof.created_at
+    intent.ledger = proof.ledger
+    intent.status = "confirmed"
+    intent.confirmed_at = datetime.now(UTC)
+    context = SchoolContext(
+        user=AuthenticatedUser(id=uuid.UUID(int=0), email="system:stellar-verifier"),
+        school_id=pledge.school_id,
+        role="owner",
+    )
+    result = _verify_support_pledge_core(
+        pledge.id, SupportPledgeVerify(action="verify"), session, context, stellar_proof=proof
+    )
+    result["transaction_hash"] = digest
+    return result
+
+
 @router.post("/public/campaigns/{public_code}/pledges", status_code=status.HTTP_201_CREATED)
 def create_public_pledge(
     public_code: str,
@@ -1860,6 +2114,11 @@ def create_payment_destination(
             status_code=422,
             detail=f"The account name must exactly match the institution name: {school.name}",
         )
+    if payload.channel == "stellar":
+        if not get_settings().stellar_testnet_enabled:
+            raise HTTPException(status_code=409, detail="Stellar testnet is disabled")
+        if not valid_account(payload.account_reference.strip()):
+            raise HTTPException(status_code=422, detail="Enter a valid Stellar G-address")
     destination = SupportPaymentDestination(
         school_id=context.school_id,
         channel=payload.channel,
@@ -1909,10 +2168,9 @@ def decide_payment_destination(
     )
     if destination is None:
         raise HTTPException(status_code=404, detail="Payment destination not found")
-    if (
-        destination.channel not in ACTIVE_PAYMENT_CHANNELS
-        and payload.action == "verify"
-    ):
+    if destination.channel == "stellar" and not get_settings().stellar_testnet_enabled:
+        raise HTTPException(status_code=409, detail="Stellar testnet is disabled")
+    if destination.channel not in ACTIVE_PAYMENT_CHANNELS and payload.action == "verify":
         raise HTTPException(status_code=409, detail="This payment channel is retired")
     destination.verification_status = "verified" if payload.action == "verify" else "disabled"
     destination.verified_by = context.actor if payload.action == "verify" else None
@@ -2671,6 +2929,17 @@ def verify_support_pledge(
     context: SchoolContext = Depends(require_permission("support:settle")),
 ):
     require_privileged_session(context)
+    return _verify_support_pledge_core(pledge_id, payload, session, context)
+
+
+def _verify_support_pledge_core(
+    pledge_id: uuid.UUID,
+    payload: SupportPledgeVerify,
+    session: Session,
+    context: SchoolContext,
+    *,
+    stellar_proof: StellarProof | None = None,
+):
     pledge = session.scalar(
         select(SupportPledge)
         .where(SupportPledge.id == pledge_id, SupportPledge.school_id == context.school_id)
@@ -2769,6 +3038,10 @@ def verify_support_pledge(
             status_code=409,
             detail="The school payment destination is no longer verified",
         )
+    if destination.channel == "stellar" and stellar_proof is None:
+        raise HTTPException(
+            status_code=409, detail="Stellar payments require verified testnet proof"
+        )
     if destination.channel not in ACTIVE_PAYMENT_CHANNELS:
         raise HTTPException(status_code=409, detail="This payment channel is retired")
     payment_id = uuid.uuid4()
@@ -2819,8 +3092,10 @@ def verify_support_pledge(
         id=uuid.uuid4(),
         payment_id=payment.id,
         commitment_hash=commitment,
-        network="offchain",
-        status="pending",
+        network="stellar-testnet" if stellar_proof else "offchain",
+        status="confirmed" if stellar_proof else "pending",
+        transaction_signature=stellar_proof.transaction_hash if stellar_proof else None,
+        confirmation_slot=stellar_proof.ledger if stellar_proof else None,
     )
     pledge.status = "verified"
     pledge.payment_id = payment.id

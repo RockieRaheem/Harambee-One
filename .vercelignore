@@ -1,0 +1,14 @@
+.git/
+.env*
+.cache/
+.ruff_cache/
+node_modules/
+playwright-report/
+test-results/
+**/.cache/
+**/.next/
+**/.next-dev/
+**/.ruff_cache/
+**/.venv/
+**/node_modules/
+**/__pycache__/

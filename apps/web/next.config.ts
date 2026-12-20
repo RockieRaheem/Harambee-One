@@ -10,7 +10,7 @@ function origin(value: string | undefined) {
 }
 
 const supabaseOrigin = origin(process.env.NEXT_PUBLIC_SUPABASE_URL);
-const connectSources = ["'self'", supabaseOrigin]
+const connectSources = ["'self'", supabaseOrigin, 'https://horizon-testnet.stellar.org']
   .filter((value): value is string => Boolean(value));
 if (supabaseOrigin?.startsWith('https://')) {
   connectSources.push(supabaseOrigin.replace('https://', 'wss://'));

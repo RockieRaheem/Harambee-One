@@ -451,6 +451,45 @@ Only after the bursar completion gate:
 
 ## Production-readiness programme
 
+### Priority override - Stellar testnet campaign donations
+
+Status: **IN PROGRESS**
+
+The user explicitly requested a working Stellar integration on 2026-12-20.
+The current implementation uses a school-owned testnet G-address, direct
+Freighter-signed or externally signed classic XLM payment, exact fixed demo quote, short-lived
+anonymous memo checkout, and independent Horizon proof checks before atomic
+receipt, learner-ledger credit, and campaign-progress posting. Mainnet, real
+money, automated conversion, and smart-contract custody are not supported.
+The user must provide separate donor and school testnet wallets and complete
+an interactive end-to-end donor payment before this
+slice can be marked complete or presented as live proof to SDF.
+
+2026-12-20 local verification: Ruff, all 163 backend tests, web ESLint,
+TypeScript validation, and the optimized 55-route production build pass.
+Tests include checkout idempotency, manual-settlement denial, atomic mocked
+receipt/ledger/progress posting, wrong-network and mismatched-payment
+rejection, malformed proof rejection, and checksum validation. An opt-in
+isolated API test also sent real test XLM from an ephemeral donor wallet to
+an ephemeral school wallet and proved the on-chain transaction posted one
+receipt, learner credit, and campaign total increase. No hosted database
+migration or interactive donor browser journey was executed at that point; the slice
+remains IN PROGRESS.
+
+2026-12-20: After the user explicitly confirmed the hosted database and
+published learner as demo-only, applied the additive migration from
+`d6b8f3a1c205` to `a0c4e8f9d217`. The read-only Stellar verifier passed RLS,
+browser-role grant, uniqueness, channel constraint, and confirmed-proof
+immutability checks. The ignored local backend environment now enables only
+Stellar testnet. Added an external-wallet checkout path that requires exact
+sender, recipient, XLM amount, text memo, and independently verified testnet
+transaction hash; it does not accept keys. All 163 backend tests, web ESLint,
+and the optimized 55-route web production build pass. Both existing Vercel
+projects were deployed and report READY; the API health and database readiness
+routes passed, and the hosted Support page returned HTTP 200. Interactive
+school-wallet setup and donor browser acceptance remain outstanding, so the
+slice is not complete.
+
 2026-12-20: The user retired the Solana integration. Active checkout,
 confirmation API, wallet UI, program source and related dependencies were
 removed. A read-only database audit found no created intents or pending

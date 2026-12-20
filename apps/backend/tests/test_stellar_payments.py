@@ -1,0 +1,120 @@
+"""Negative proof checks for the testnet donor rail."""
+
+from copy import deepcopy
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from fastapi import HTTPException
+
+from harambeeone_api import stellar_payments
+
+SENDER = "GCO2IP3MJNUOKS4PUDI4C7LGGMQDJGXG3COYX3WSB4HHNAHKYV5YL3VC"
+RECIPIENT = "GBDVKE33GVVMBXX73OHIBRP6RAHKHHW2P4PQVV6UNOKQCOXU7GNUM4QI"
+DIGEST = "a" * 64
+MEMO = "H1:HSP-TEST"
+
+
+def _proof_data() -> tuple[dict, dict, dict]:
+    now = datetime.now(UTC)
+    return (
+        {"network_passphrase": stellar_payments.TESTNET_PASSPHRASE},
+        {
+            "hash": DIGEST,
+            "successful": True,
+            "operation_count": 1,
+            "memo_type": "text",
+            "memo": MEMO,
+            "created_at": now.isoformat(),
+            "ledger": 123,
+        },
+        {
+            "_embedded": {
+                "records": [
+                    {
+                        "type": "payment",
+                        "asset_type": "native",
+                        "transaction_hash": DIGEST,
+                        "transaction_successful": True,
+                        "source_account": SENDER,
+                        "to": RECIPIENT,
+                        "amount": "0.1000000",
+                    }
+                ]
+            }
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("part", "field", "value", "status"),
+    [
+        ("root", "network_passphrase", "Public Global Stellar Network ; September 2015", 503),
+        ("tx", "successful", False, 422),
+        ("tx", "memo", "H1:DIFFERENT", 422),
+        ("tx", "operation_count", 2, 422),
+        ("tx", "hash", "b" * 64, 422),
+        ("operation", "source_account", RECIPIENT, 422),
+        ("operation", "to", SENDER, 422),
+        ("operation", "asset_type", "credit_alphanum4", 422),
+        ("operation", "amount", "0.1000001", 422),
+        ("operation", "amount", "NaN", 422),
+    ],
+)
+def test_stellar_proof_rejects_mismatch(
+    monkeypatch: pytest.MonkeyPatch, part: str, field: str, value: object, status: int
+) -> None:
+    root, tx, operations = _proof_data()
+    target = {"root": root, "tx": tx, "operation": operations["_embedded"]["records"][0]}
+    target[part][field] = value
+
+    def response(path: str) -> dict:
+        if path == "/":
+            return deepcopy(root)
+        if path.endswith("/operations?limit=2"):
+            return deepcopy(operations)
+        return deepcopy(tx)
+
+    monkeypatch.setattr(stellar_payments, "_get_json", response)
+    now = datetime.now(UTC)
+    with pytest.raises(HTTPException) as error:
+        stellar_payments.verify_stellar_payment(
+            transaction_hash=DIGEST,
+            sender=SENDER,
+            recipient=RECIPIENT,
+            stroops=1_000_000,
+            memo=MEMO,
+            created_after=now - timedelta(minutes=1),
+            expires_at=now + timedelta(minutes=30),
+        )
+    assert error.value.status_code == status
+
+
+def test_stellar_proof_rejects_malformed_operations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root, tx, _operations = _proof_data()
+    def response(path: str) -> dict:
+        if path == "/":
+            return root
+        if "/operations?" in path:
+            return {"_embedded": None}
+        return tx
+
+    monkeypatch.setattr(stellar_payments, "_get_json", response)
+    now = datetime.now(UTC)
+    with pytest.raises(HTTPException) as error:
+        stellar_payments.verify_stellar_payment(
+            transaction_hash=DIGEST,
+            sender=SENDER,
+            recipient=RECIPIENT,
+            stroops=1_000_000,
+            memo=MEMO,
+            created_after=now - timedelta(minutes=1),
+            expires_at=now + timedelta(minutes=30),
+        )
+    assert error.value.status_code == 422
+
+
+def test_stellar_address_checksum_is_required() -> None:
+    assert stellar_payments.valid_account(SENDER)
+    assert not stellar_payments.valid_account(SENDER[:-1] + "A")

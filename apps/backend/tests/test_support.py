@@ -1,9 +1,14 @@
 import base64
 import io
 import json
+import os
+import subprocess
+import time
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from harambeeone_api import support, support_assistants
+from harambeeone_api import stellar_payments, support, support_assistants
 from harambeeone_api.auth import AuthenticatedUser, get_current_user
 from harambeeone_api.database import Base, get_session
 from harambeeone_api.main import app
@@ -37,6 +42,7 @@ from harambeeone_api.models import (
     Requirement,
     School,
     SchoolMembership,
+    StellarDonationIntent,
     Student,
     StudentFeeAssignment,
     StudentRequirement,
@@ -1385,6 +1391,226 @@ def test_retired_payment_destination_is_not_offered(support_workspace, retired_c
         assert client.post(route).status_code == 404
     with Session(engine) as session:
         assert session.get(SupportPaymentDestination, destination_id) is not None
+
+
+def test_stellar_testnet_payment_posts_once_after_exact_chain_proof(
+    support_workspace, monkeypatch
+) -> None:
+    engine, _user_id, ids, client = support_workspace
+    monkeypatch.setattr(
+        support,
+        "get_settings",
+        lambda: SimpleNamespace(
+            stellar_testnet_enabled=True,
+            stellar_demo_ugx_per_xlm=Decimal("750000"),
+        ),
+    )
+    sender = "GCO2IP3MJNUOKS4PUDI4C7LGGMQDJGXG3COYX3WSB4HHNAHKYV5YL3VC"
+    recipient = "GBDVKE33GVVMBXX73OHIBRP6RAHKHHW2P4PQVV6UNOKQCOXU7GNUM4QI"
+    assert stellar_payments.valid_account(sender)
+    assert stellar_payments.valid_account(recipient)
+    _case_id, code = create_reviewed_campaign(client, ids)
+    destination = client.post(
+        "/api/v1/support/payment-destinations",
+        json={
+            "school_id": str(ids["school"]),
+            "channel": "stellar",
+            "label": "School Stellar testnet",
+            "provider_name": "Stellar testnet",
+            "account_name": "Trust Academy",
+            "account_reference": recipient,
+            "instructions": "Use Freighter testnet to send the exact checkout amount.",
+        },
+    )
+    assert destination.status_code == 201, destination.text
+    destination_id = destination.json()["id"]
+    verified = client.post(
+        f"/api/v1/support/payment-destinations/{destination_id}/decision",
+        json={"action": "verify"},
+    )
+    assert verified.status_code == 200, verified.text
+    checkout = client.post(
+        f"/api/v1/support/public/campaigns/{code}/stellar-intents",
+        json={
+            "payment_destination_id": destination_id,
+            "sender_address": sender,
+            "idempotency_key": "stellar-once-000001",
+            "amount": "75000",
+        },
+    )
+    assert checkout.status_code == 201, checkout.text
+    order = checkout.json()
+    assert order["amount_xlm"] == "0.1000000"
+    assert order["recipient_address"] == recipient
+    assert client.post(
+        f"/api/v1/support/public/campaigns/{code}/stellar-intents",
+        json={
+            "payment_destination_id": destination_id,
+            "sender_address": sender,
+            "idempotency_key": "stellar-once-000001",
+            "amount": "75000",
+        },
+    ).json()["public_reference"] == order["public_reference"]
+    with Session(engine) as session:
+        intent = session.scalar(
+            select(StellarDonationIntent).where(StellarDonationIntent.memo == order["memo"])
+        )
+        pledge_id = intent.pledge_id
+        created_at = intent.created_at
+    manual = client.post(
+        f"/api/v1/support/pledges/{pledge_id}/verify", json={"action": "verify"}
+    )
+    assert manual.status_code == 409
+    digest = "a" * 64
+    def horizon_response(path: str) -> dict:
+        if path == "/":
+            return {"network_passphrase": stellar_payments.TESTNET_PASSPHRASE}
+        if path.endswith("/operations?limit=2"):
+            return {
+                "_embedded": {
+                    "records": [{
+                        "type": "payment",
+                        "asset_type": "native",
+                        "transaction_hash": digest,
+                        "transaction_successful": True,
+                        "source_account": sender,
+                        "to": recipient,
+                        "amount": "0.1000000",
+                    }]
+                }
+            }
+        return {
+            "hash": digest,
+            "successful": True,
+            "operation_count": 1,
+            "memo_type": "text",
+            "memo": order["memo"],
+            "created_at": created_at.replace(tzinfo=UTC).isoformat(),
+            "ledger": 12345,
+        }
+    monkeypatch.setattr(stellar_payments, "_get_json", horizon_response)
+    confirmation = client.post(
+        f"/api/v1/support/public/campaigns/{code}/stellar-intents/"
+        f"{order['public_reference']}/confirm",
+        json={"transaction_hash": digest},
+    )
+    assert confirmation.status_code == 200, confirmation.text
+    assert confirmation.json()["transaction_hash"] == digest
+    replay = client.post(
+        f"/api/v1/support/public/campaigns/{code}/stellar-intents/"
+        f"{order['public_reference']}/confirm",
+        json={"transaction_hash": digest},
+    )
+    assert replay.status_code == 200
+    campaign = client.get(f"/api/v1/support/public/campaigns/{code}").json()
+    assert Decimal(campaign["verified_amount"]) == Decimal("75000")
+    with Session(engine) as session:
+        assert (
+            session.scalar(select(func.count(Payment.id)).where(Payment.channel == "stellar"))
+            == 1
+        )
+        assert session.scalar(
+            select(func.count(StellarDonationIntent.id))
+            .where(StellarDonationIntent.status == "confirmed")
+        ) == 1
+
+
+@pytest.mark.skipif(
+    os.environ.get("RUN_STELLAR_TESTNET_E2E") != "1",
+    reason="Opt-in test funds ephemeral wallets and submits a real Stellar testnet payment",
+)
+def test_real_stellar_testnet_payment_updates_isolated_campaign(
+    support_workspace, monkeypatch
+) -> None:
+    engine, _user_id, ids, client = support_workspace
+    monkeypatch.setattr(
+        support,
+        "get_settings",
+        lambda: SimpleNamespace(
+            stellar_testnet_enabled=True,
+            stellar_demo_ugx_per_xlm=Decimal("750000"),
+        ),
+    )
+    script = (
+        Path(__file__).resolve().parents[2]
+        / "web"
+        / "scripts"
+        / "stellar-testnet-bridge.mjs"
+    )
+    process = subprocess.Popen(
+        ["node", str(script)],
+        cwd=script.parent.parent,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    assert process.stdout is not None
+    assert process.stdin is not None
+    try:
+        addresses = json.loads(process.stdout.readline())
+        assert stellar_payments.valid_account(addresses["sender"])
+        assert stellar_payments.valid_account(addresses["recipient"])
+        _case_id, code = create_reviewed_campaign(client, ids)
+        destination = client.post(
+            "/api/v1/support/payment-destinations",
+            json={
+                "school_id": str(ids["school"]),
+                "channel": "stellar",
+                "label": "Ephemeral testnet school wallet",
+                "provider_name": "Stellar testnet",
+                "account_name": "Trust Academy",
+                "account_reference": addresses["recipient"],
+                "instructions": "Testnet only.",
+            },
+        )
+        assert destination.status_code == 201, destination.text
+        decision = client.post(
+            f"/api/v1/support/payment-destinations/{destination.json()['id']}/decision",
+            json={"action": "verify"},
+        )
+        assert decision.status_code == 200, decision.text
+        checkout = client.post(
+            f"/api/v1/support/public/campaigns/{code}/stellar-intents",
+            json={
+                "payment_destination_id": destination.json()["id"],
+                "sender_address": addresses["sender"],
+                "idempotency_key": str(uuid.uuid4()),
+                "amount": "75000",
+            },
+        )
+        assert checkout.status_code == 201, checkout.text
+        order = checkout.json()
+        process.stdin.write(json.dumps(order) + "\n")
+        process.stdin.flush()
+        process.stdin.close()
+        sent = json.loads(process.stdout.readline())
+        process.wait(timeout=15)
+        assert process.returncode == 0
+        confirmation = None
+        for _ in range(10):
+            confirmation = client.post(
+                f"/api/v1/support/public/campaigns/{code}/stellar-intents/"
+                f"{order['public_reference']}/confirm",
+                json=sent,
+            )
+            if confirmation.status_code == 200:
+                break
+            time.sleep(2)
+        assert confirmation is not None
+        assert confirmation.status_code == 200, confirmation.text
+        assert confirmation.json()["transaction_hash"] == sent["transaction_hash"]
+        campaign = client.get(f"/api/v1/support/public/campaigns/{code}").json()
+        assert Decimal(campaign["verified_amount"]) == Decimal("75000")
+        with Session(engine) as session:
+            assert (
+                session.scalar(select(func.count(Payment.id)).where(Payment.channel == "stellar"))
+                == 1
+            )
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=5)
 
 
 def test_guardian_started_campaign_keeps_photo_private_until_owner_approval(
