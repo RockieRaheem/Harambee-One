@@ -6,38 +6,39 @@
 
 <p align="center">
   <strong>Verified school-fee funding, from contribution to learner ledger.</strong><br />
-  A bursar-first platform for Uganda with consent-controlled campaigns and accountable Solana donations.
+  A bursar-first platform for Uganda with consent-controlled school-fee support.
 </p>
 
 HarambeeOne brings learner billing, payments, requirements, receipts, reconciliation, arrears, and financial reporting into one accountable workspace. Its core is an immutable learner ledger: balances are calculated from traceable financial entries instead of being stored as unexplained totals.
 
-The project also includes **Harambee Support**, an isolated workflow that lets a school turn a verified learner obligation into an anonymous, consent-controlled support campaign. Contributions are never treated as received until settlement is independently verified and the learner ledger is updated atomically: Solana transfers are checked server-side through RPC, and off-chain rails require school verification.
-
-> **Solana Hackathon build -- SomaFund:** parents, relatives, diaspora family members, employers, and sponsors can collaboratively fund a verified school-fee obligation with devnet SOL. The donor signs from their own wallet; HarambeeOne verifies the transfer on Solana before crediting the learner's private school account. A deployed Anchor program adds immutable campaign targets, direct-to-school transfers, overfunding protection, and automatic on-chain closure at the exact target. [See the complete Solana integration](#how-solana-is-used).
-
-<p align="center">
-  <a href="https://explorer.solana.com/address/FxTu3z3VrMfxCFgSnk4b2Ldu8h5QbYyNdQee7QeA5KLw?cluster=devnet"><strong>Deployed Solana devnet program: FxTu3z...A5KLw</strong></a>
-</p>
+The project also includes **Harambee Support**, an isolated workflow that lets a school turn a verified learner obligation into a consent-controlled support campaign. Contributions are never treated as received until settlement is independently verified by the school and the learner ledger is updated atomically.
 
 ## Live demo
 
 - **Application:** [harambeeone-somafund.vercel.app](https://harambeeone-somafund.vercel.app)
 - **Public campaigns:** [harambeeone-somafund.vercel.app/support](https://harambeeone-somafund.vercel.app/support)
 - **API health:** [harambeeone-api.vercel.app/health](https://harambeeone-api.vercel.app/health)
-- **Solana program:** [FxTu3z3VrMfxCFgSnk4b2Ldu8h5QbYyNdQee7QeA5KLw on devnet](https://explorer.solana.com/address/FxTu3z3VrMfxCFgSnk4b2Ldu8h5QbYyNdQee7QeA5KLw?cluster=devnet)
 
-The Vercel deployment uses separate Next.js and FastAPI projects. Browser requests pass through the Next.js API gateway to the FastAPI service; learner finance remains in Supabase PostgreSQL, while verified donation evidence is checked against Solana devnet.
+The Vercel deployment uses separate Next.js and FastAPI projects. Browser requests pass through the Next.js API gateway to the FastAPI service; learner finance remains in Supabase PostgreSQL.
+
+The checked-in application has retired its former Solana checkout. These live
+URLs may still serve an earlier release until both Vercel projects are
+redeployed; verify the deployed build separately before demonstrating it.
 
 > [!IMPORTANT]
 > HarambeeOne is an actively developed MVP, not a production payment processor. Real-money use still requires licensed payment-provider integrations, operational controls, backups, security review, and Ugandan privacy and legal review.
 
-### Current verification snapshot — 30 November 2026
+### Verification history
 
+- On 2026-12-20, the retired checkout was removed from active API, web,
+  configuration, and dependencies. All 150 backend tests, Ruff, web ESLint,
+  TypeScript validation, and the optimized web build passed locally.
+- Historical donation evidence and migrations remain intact. New pledges and
+  school verification through retired payment methods are rejected.
 - The live schema is at Alembic revision `d6b8f3a1c205`.
 - All 161 backend tests, Ruff, web ESLint, TypeScript validation, and the optimized 55-route production build pass.
 - Restricted-pilot controls, recent MFA for privileged actions, controlled learner-data lifecycle workflows, and role-minimized learner profiles are implemented.
 - Sensitive learner-profile disclosures create immutable, tenant-private, value-free access evidence; actual learner and guardian values are not copied into that evidence.
-- The SomaFund Anchor program compiles to a 137 KB SBF artifact, its three target-control unit tests pass, and program `FxTu3z3VrMfxCFgSnk4b2Ldu8h5QbYyNdQee7QeA5KLw` is deployed on Solana devnet.
 - The public Vercel deployment, API health, database readiness, public campaign list, and published campaign detail journey return successful production responses.
 - Production approval remains blocked on the incomplete R5-R8 privacy, upload, observability, and capacity gates; isolated authenticated E2E journeys and provider-side backup/recovery evidence also remain outstanding.
 
@@ -65,85 +66,15 @@ The active product serves the school bursar and the minimum learner, guardian, a
 - Optional privacy-minimized Gemma review with mandatory human publication approval.
 - Public campaign discovery, pledge tracking, verified settlement posting, and redacted outcomes.
 
-## How Solana is used
-
-SomaFund uses Solana as the public payment, proof, and campaign-control layer for collaborative school-fee support. It is not a decorative wallet connection or a simulated transaction table. Donors authorize real **devnet SOL transfers** from their own wallets, schools receive funds directly, and HarambeeOne independently verifies on-chain evidence before posting anything to the private learner ledger.
-
-### Deployed SomaFund smart contract
-
-| Item | Value |
-| --- | --- |
-| Network | Solana devnet |
-| Framework | Anchor 1.2.2 / Rust |
-| Program ID | `FxTu3z3VrMfxCFgSnk4b2Ldu8h5QbYyNdQee7QeA5KLw` |
-| Explorer | [Inspect the deployed program](https://explorer.solana.com/address/FxTu3z3VrMfxCFgSnk4b2Ldu8h5QbYyNdQee7QeA5KLw?cluster=devnet) |
-| Source | [`solana/programs/somafund_campaign/src/lib.rs`](solana/programs/somafund_campaign/src/lib.rs) |
-
-The small, non-custodial Anchor program enforces the rules that matter most for donations:
-
-- `initialize_campaign` creates a deterministic campaign PDA. The verified school wallet signs initialization and becomes the campaign's immutable recipient.
-- `donate` moves SOL directly from the donor to that school wallet through a System Program CPI. The program never holds or withdraws donated money.
-- Zero-value donations, arithmetic overflow, the wrong campaign account, the wrong recipient, donations after closure, and any contribution that would exceed the target are rejected on-chain.
-- The exact final contribution sets `closed = true`; subsequent donations fail automatically.
-- A privacy-safe checkout hash and contribution event support server reconciliation without putting a learner's name, admission number, story, photograph, guardian details, or invoice on-chain.
-
-The web application already provides an end-to-end native System Program and Memo Program donation rail with server-side RPC verification and atomic learner-ledger posting. The deployed custom program is the target-control revision of that rail; migrating the browser checkout and verifier to call its `donate` instruction is the remaining integration step. This distinction keeps the submission technically truthful while making the deployed contract independently inspectable.
-
-### End-to-end contribution flow
-
-1. A guardian prepares a support request for a real learner balance and gives scoped publication consent.
-2. The school reviews the request, approves any learner photo, completes the consented safety review, and publishes the campaign.
-3. An institution owner registers and verifies the school's Solana devnet wallet; HarambeeOne never stores its private key.
-4. A donor connects a Wallet Standard wallet such as Phantom or Solflare on the public campaign page.
-5. The server creates a short-lived, idempotent checkout containing the verified recipient, exact lamports, anonymous campaign memo, and expiry time.
-6. The web app uses `@solana/kit` and the System Program to build the exact SOL transfer, adds a Memo Program instruction, and asks the donor's wallet to sign and send it.
-7. The backend fetches the transaction through Solana RPC and accepts it only when all of these checks pass:
-   - the transaction succeeded and reached `confirmed` or `finalized`;
-   - the connected donor address is an actual transaction signer;
-   - the System Program transfer source and verified school destination match;
-   - the transferred lamports equal the protected checkout amount exactly;
-   - the Memo Program value matches the one-time campaign reference;
-   - the signature has not already been used for another contribution.
-8. Only after verification does one database transaction confirm the pledge, credit the learner obligation, update campaign totals, anchor the Solana signature and slot, issue the official school receipt, and write audit evidence.
-9. The donor can open the transaction in Solana Explorer and safely retry confirmation if the transfer succeeded while the receipt request was interrupted. Idempotency and the unique signature constraint prevent double posting.
-
-### Why Solana matters here
-
-Ugandan school support often comes from many small contributors, including relatives abroad. Solana provides a fast, low-cost, globally accessible transfer rail and a public proof that a specific amount reached the school's published wallet. HarambeeOne supplies the missing institutional controls: the transfer is tied to a verified obligation, reconciled into the school ledger, and converted into an accountable receipt without putting a child's identity on-chain.
-
-| Stored on Solana devnet | Kept private in Supabase PostgreSQL |
-| --- | --- |
-| Donor and school public wallet addresses | Learner and guardian identity |
-| SOL amount and confirmation slot | Admission number, class, contacts, and photo |
-| Anonymous campaign memo | Verified invoice and remaining balance |
-| Public transaction signature | Consent evidence and private family context |
-| Transaction success evidence | Allocation, school receipt, roles, and audit workflow |
-
-The contract deliberately contains no escrow or withdrawal instruction. It cannot redirect contributions, edit a target, or reveal school records. Supabase PostgreSQL remains authoritative for consent, learner obligations, allocations, receipts, roles, and audits; Solana remains the public proof and enforcement layer.
-
-The configured UGX-to-SOL quote remains a fixed judging/demo value, not a market oracle. A production launch would require mainnet treasury governance, regulated fiat/off-ramp partners, live pricing, key-management controls, monitoring, independent program review, and legal review.
-
-### Judge demo path
-
-1. Sign in as the institution owner and open **Harambee Support**.
-2. Publish a guardian-submitted campaign after completing its consent and safety gates.
-3. Add and verify a **Solana devnet wallet** under payment methods.
-4. Open the campaign from the public support portal.
-5. Connect a devnet Wallet Standard wallet funded from the Solana faucet.
-6. Enter a whole-UGX contribution within the remaining verified balance and approve the exact devnet transaction.
-7. Observe the confirmed slot, official receipt, learner-ledger credit, updated campaign total, and Solana Explorer link.
-
-See the [SomaFund Solana build guide](docs/SOMAFUND_SOLANA_HACKATHON.md), [MVP roadmap](docs/MVP_ROADMAP.md), and [Support expansion plan](docs/HARAMBEE_SUPPORT_EXPANSION_PLAN.md).
-
 ### Deferred
 
-The following areas remain outside the active product until the bursar completion gate passes:
+The following areas remain outside the active product:
 
 - General sponsor and programme administration.
-- Production mainnet custody, escrow, or token settlement.
+- Production custody, escrow, or token settlement.
 - Academic grading, attendance, teaching, payroll, and procurement.
 - Automated SMS, WhatsApp, SchoolPay, bank, and mobile-money integrations.
-- Mainnet assets or direct custody of school funds.
+- Direct custody of school funds.
 
 Some deferred screens and prototypes remain in the repository as design and migration references. They must not be treated as production functionality.
 
@@ -176,9 +107,9 @@ School identifies a real overdue obligation
   -> Capable learner's view is recorded
   -> Private case is reviewed by the school
   -> Owner approves anonymous publication
-  -> Donor signs an exact devnet SOL transfer to the verified school wallet
-  -> HarambeeOne verifies signer, recipient, lamports, memo, status, and replay protection through RPC
-  -> Payment, allocation, ledger credit, receipt, Solana proof, and audit event post together
+  -> Donor pays through a school-verified payment destination
+  -> School independently confirms settlement against the provider reference
+  -> Payment, allocation, ledger credit, receipt, and audit event post together
   -> Donor and guardian receive privacy-safe status and outcome information
 ```
 
@@ -197,9 +128,9 @@ Campaign money must never be sent to a guardian or learner. A target cannot exce
 | staff and portals  |      | session forwarding |      | RBAC and workflows   |
 +---------+----------+      +--------------------+      +----------+-----------+
           |                                                       |
-          | donor signs transfer                                  v
-          +----------------> Solana devnet             Supabase PostgreSQL
-                             public signature          ledger, RLS, audit
+                                                                  v
+                                                    Supabase PostgreSQL
+                                                    ledger, RLS, audit
 ```
 
 ### Financial invariants
@@ -224,7 +155,6 @@ Campaign money must never be sent to a guardian or learner. A target cannot exce
 | Database | Supabase PostgreSQL | Financial ledger, tenant data, RLS, triggers, and audit evidence |
 | Migrations | Alembic | Versioned database changes and security policies |
 | AI | Gemma 4 through the Gemini API | Optional, consented, privacy-minimized case review |
-| Solana | Kit, Wallet Standard, Anchor, System and Memo Programs | Devnet wallet connection, target-controlled campaign program, transfer, and public transaction proof |
 | Tooling | pnpm, uv, Ruff, Pytest, ESLint | Reproducible development and verification |
 
 ## Repository layout
@@ -236,7 +166,6 @@ HarambeeOne/
 |  - backend/              # Active FastAPI application and Alembic migrations
 |- packages/
 |  - shared/               # Shared TypeScript vocabulary
-|- solana/                 # Target-controlled SomaFund Anchor program
 |- docs/                   # Roadmap, architecture, security, and integration notes
 |- SUPPORT/                # Product documents, diagrams, and brand assets
 |- docker-compose.yml      # Optional local PostgreSQL, Redis, and RabbitMQ services
@@ -250,7 +179,6 @@ HarambeeOne/
 - Python 3.12.
 - [uv](https://docs.astral.sh/uv/).
 - A Supabase project for authentication and the PostgreSQL database.
-- A Solana Wallet Standard browser wallet configured for devnet.
 - A Google AI Studio API key only when testing the optional Gemma integration.
 
 Redis and RabbitMQ are present in the local Compose file for planned background work, but they are not required by the current request path.
@@ -260,8 +188,8 @@ Redis and RabbitMQ are present in the local Compose file for planned background 
 1. Clone the repository and enter the project directory.
 
    ```bash
-   git clone https://github.com/RockieRaheem/SolanaHackathon.git
-   cd SolanaHackathon
+   git clone <repository-url> HarambeeOne
+   cd HarambeeOne
    ```
 
 2. Create the local environment file.
@@ -285,11 +213,6 @@ Redis and RabbitMQ are present in the local Compose file for planned background 
    SUPABASE_URL=https://PROJECT_REF.supabase.co
    DATABASE_URL=postgresql+psycopg://postgres.PROJECT_REF:PASSWORD@POOLER_HOST:5432/postgres
    MIGRATION_DATABASE_URL=postgresql+psycopg://postgres.PROJECT_REF:PASSWORD@POOLER_HOST:5432/postgres
-   NEXT_PUBLIC_SOLANA_CLUSTER=devnet
-   NEXT_PUBLIC_SOLANA_RPC_URL=https://api.devnet.solana.com
-   SOLANA_CLUSTER=devnet
-   SOLANA_RPC_URL=https://api.devnet.solana.com
-   SOLANA_DEMO_UGX_PER_SOL=750000
    ```
 
    Optional Gemma configuration:
@@ -421,11 +344,10 @@ Before changing code, database objects, configuration, documentation, or interfa
 7. Update roadmap evidence only when every completion gate passes.
 8. Commit one coherent change before beginning another slice.
 
-Hackathon work must preserve the bursar ledger, tenant, audit, and privacy gates even when the user explicitly prioritises the Solana slice.
+Funding integrations must preserve the bursar ledger, tenant, audit, and privacy gates.
 
 ## Documentation
 
-- [SomaFund Solana Hackathon build](docs/SOMAFUND_SOLANA_HACKATHON.md)
 - [Developer handoff](docs/DEVELOPER_HANDOFF.md)
 - [Canonical MVP roadmap](docs/MVP_ROADMAP.md)
 - [Harambee Support expansion plan](docs/HARAMBEE_SUPPORT_EXPANSION_PLAN.md)

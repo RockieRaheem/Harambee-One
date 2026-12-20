@@ -14,7 +14,6 @@ PilotFeature = Literal[
     "external_integration",
     "outbound_message",
     "public_campaign",
-    "non_devnet_settlement",
 ]
 
 BLOCKED_PILOT_FEATURES: frozenset[PilotFeature] = frozenset(
@@ -24,7 +23,6 @@ BLOCKED_PILOT_FEATURES: frozenset[PilotFeature] = frozenset(
         "external_integration",
         "outbound_message",
         "public_campaign",
-        "non_devnet_settlement",
     }
 )
 

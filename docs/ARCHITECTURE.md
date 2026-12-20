@@ -38,7 +38,7 @@ Closing a period is a database transaction, not a visual status change. The serv
 
 ## Repository boundaries
 
-The active runtime is the Next.js web app and FastAPI backend. Supabase remains the private financial authority; Solana devnet supplies public contribution evidence. See the [repository guide](REPOSITORY_GUIDE.md) for detailed ownership.
+The active runtime is the Next.js web app and FastAPI backend. Supabase PostgreSQL remains the private financial authority, including contribution settlement and immutable audit evidence. See the [repository guide](REPOSITORY_GUIDE.md) for detailed ownership.
 
 ## Automation boundary
 

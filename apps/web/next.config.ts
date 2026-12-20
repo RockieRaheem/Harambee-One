@@ -10,10 +10,7 @@ function origin(value: string | undefined) {
 }
 
 const supabaseOrigin = origin(process.env.NEXT_PUBLIC_SUPABASE_URL);
-const solanaOrigin = origin(
-  process.env.NEXT_PUBLIC_SOLANA_RPC_URL || 'https://api.devnet.solana.com',
-);
-const connectSources = ["'self'", supabaseOrigin, solanaOrigin]
+const connectSources = ["'self'", supabaseOrigin]
   .filter((value): value is string => Boolean(value));
 if (supabaseOrigin?.startsWith('https://')) {
   connectSources.push(supabaseOrigin.replace('https://', 'wss://'));

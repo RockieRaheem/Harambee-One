@@ -5,8 +5,7 @@ export type PilotFeature =
   | 'bulk_export'
   | 'external_integration'
   | 'outbound_message'
-  | 'public_campaign'
-  | 'non_devnet_settlement';
+  | 'public_campaign';
 
 export type PilotStatus = {
   restricted: boolean;

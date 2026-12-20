@@ -2243,6 +2243,8 @@ class SupportPaymentDestination(Base):
 
 
 class SolanaDonationIntent(Base):
+    """Historical donation evidence only; no active checkout uses this mapping."""
+
     __tablename__ = "solana_donation_intents"
     __table_args__ = (
         CheckConstraint("expected_lamports > 0", name="ck_solana_intents_lamports"),

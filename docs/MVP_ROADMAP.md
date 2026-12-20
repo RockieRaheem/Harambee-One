@@ -451,32 +451,28 @@ Only after the bursar completion gate:
 
 ## Production-readiness programme
 
-### Priority override - target-controlled Solana campaign program
+2026-12-20: The user retired the Solana integration. Active checkout,
+confirmation API, wallet UI, program source and related dependencies were
+removed. A read-only database audit found no created intents or pending
+pledges on retired destinations; six confirmed and two expired intent records
+remain as historical financial evidence, along with two verified legacy
+destination rows that the application now hides and rejects for new checkout.
+The local regression suite passes 150 tests, including retired-channel
+settlement denial; Ruff, web ESLint, TypeScript validation and optimized web
+build pass. The Vercel projects were not redeployed by this change. Stellar
+integration is a separate unimplemented workflow.
 
-Status: **IN PROGRESS**
+### Retired priority override - Solana campaign program
 
-The user explicitly prioritized a small custom donation program for the Dev3pack
-Solana submission on 2026-11-28. Phase A is complete: the repository contains a
-pinned Anchor 1.2.2 program with one campaign PDA, school-signed immutable
-initialization, direct donor-to-school SOL transfer by System Program CPI,
-zero/overflow/over-target rejection, a privacy-safe checkout hash event, and
-automatic permanent campaign closure at the exact target. Three host tests pass.
+Status: **RETIRED BY USER ON 2026-12-20**
 
-The program is intentionally non-custodial and stores no learner, guardian,
-invoice, consent, or narrative data. Phase B remains incomplete until the program
-is built for SBF, deployed to devnet with a real deployment key, integrated into
-the checkout and RPC verifier, and exercised end to end. The compilation-only
-address must not be submitted as a deployed smart-contract address.
-
-2026-11-28 recovery hardening: a native devnet contribution that was finalized
-on-chain while wallet WebSocket confirmation failed was independently verified
-and posted once through the normal receipt and ledger workflow. The donor client
-now extracts such broadcast signatures and automatically attempts server-side
-confirmation, preserving a visible retry path if that confirmation is temporarily
-unavailable. The public gateway now allows a bounded 45-second confirmation
-window because server-side Solana status and transaction proof checks may each
-consume an RPC round trip; unrelated API requests retain the 15-second limit.
-Focused ESLint and TypeScript validation pass.
+The earlier hackathon program and checkout are no longer part of the active
+product. Their implementation, configuration, dependencies, routes, and user
+interface were removed. Historical migration files and financial verification
+controls remain so previously confirmed transactions and receipts stay
+auditable. Do not reuse the old program address or present it as a current
+integration. A future Stellar integration requires its own verified workflow
+and tests; this retirement alone is not proof of a working Stellar payment.
 
 The user explicitly authorized production hardening on 2026-11-17 after the bursar completion gate. This programme does not label HarambeeOne production-ready merely because the application builds. Each phase must retain its own evidence, and external requirements must remain visibly blocked until the responsible provider or reviewer supplies proof.
 
@@ -489,8 +485,8 @@ No phase may weaken immutable financial history, tenant isolation, safeguarding 
 Phase status:
 
 - R1 isolated authenticated browser journeys: **DEFERRED BY USER — NOT COMPLETE** because the current free Supabase allocation cannot host another isolated project.
-- R2 restricted pilot mode: **COMPLETE**. The server owns an allowlisted fail-closed policy and enforces it before sensitive data loading or external activity. The authenticated workspace displays the pilot boundary globally; report and learner-statement exports, AI review, public campaign publication, external integrations and webhooks are visibly unavailable while core private bursar and safeguarding workflows remain usable. Settlement remains devnet-only.
-- R3 privileged-session assurance: **COMPLETE**. Locally verified JWT assurance and authentication-method evidence drive a fail-closed 15-minute step-up gate. Recent AAL2 is required before staff authority changes, external credentials, immutable billing publication, payment-channel changes and corrections, reconciliation posting/undo/sign-off, period transitions/close/carry/reopening, learner rollover, support payment destinations, campaign publication, human contribution settlement and reversals. Staff can enroll, verify, challenge, remove and recover unfinished TOTP factors; password and Google sign-in route enrolled accounts through challenge, and protected actions resume at their original page. Independently verified atomic Solana settlement remains machine-authorized after exact on-chain proof instead of impersonating a human session.
+- R2 restricted pilot mode: **COMPLETE**. The server owns an allowlisted fail-closed policy and enforces it before sensitive data loading or external activity. The authenticated workspace displays the pilot boundary globally; report and learner-statement exports, AI review, public campaign publication, external integrations and webhooks are visibly unavailable while core private bursar and safeguarding workflows remain usable. No blockchain settlement is currently active.
+- R3 privileged-session assurance: **COMPLETE**. Locally verified JWT assurance and authentication-method evidence drive a fail-closed 15-minute step-up gate. Recent AAL2 is required before staff authority changes, external credentials, immutable billing publication, payment-channel changes and corrections, reconciliation posting/undo/sign-off, period transitions/close/carry/reopening, learner rollover, support payment destinations, campaign publication, human contribution settlement and reversals. Staff can enroll, verify, challenge, remove and recover unfinished TOTP factors; password and Google sign-in route enrolled accounts through challenge, and protected actions resume at their original page.
 - R4 data lifecycle: **COMPLETE**. Identity corrections preserve exact restricted evidence; guardian portal and statement access can be revoked immediately; legal holds suspend lifecycle action; institution-approved versioned retention policies drive fail-closed eligibility review; and controlled owner-authorized pseudonymisation minimises mutable learner and guardian identity only after every blocker passes. Immutable financial, audit, correction and policy evidence remains preserved. Support or campaign history always requires a separate safeguarding review.
 - R5 sensitive-data protection: **IN PROGRESS**. R5A now minimizes learner-profile responses by role, keeps mutation controls away from read-only staff, and records immutable value-free evidence for each disclosure. Remaining R5 work covers other API surfaces and application-level encryption for selected stored fields.
 - R6-R8: **NOT STARTED**. Per the user's 2026-11-20 priority, complete system features and successful user flows before returning to backup, restore or launch-infrastructure work.
@@ -513,7 +509,7 @@ Completion gate:
 - Add Playwright without an authentication bypass. Authenticated tests sign in through the real Supabase password flow using dedicated E2E accounts.
 - Keep public and read-only smoke checks safe to run locally. Mutating financial journeys require `E2E_ALLOW_MUTATIONS=true`, a dedicated non-production Supabase project and database, and an explicit E2E school marker.
 - Cover public-route protection, login failure, owner, bursar, cashier and auditor boundaries, learner registration, billing publication, payment and receipt, reconciliation and cash-up, arrears follow-up, reports, period close, carry-forward and rollover.
-- Cover guardian request, owner publication, donor checkout and Solana confirmation separately; devnet remains mandatory for automated chain tests.
+- Cover guardian request, owner publication, donor checkout and human settlement verification separately. Any future chain integration needs separate network-specific tests.
 - CI must retain traces, screenshots and videos for failed journeys and must fail when required role credentials are absent.
 
 Completion gate:

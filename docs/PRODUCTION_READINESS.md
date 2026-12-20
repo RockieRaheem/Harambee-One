@@ -61,6 +61,6 @@ The repository cannot supply these approvals by code:
 - Ugandan payments, privacy and safeguarding legal review;
 - independent application and infrastructure security assessment;
 - production Supabase, SMTP, CAPTCHA, RPC, monitoring and secret-manager ownership;
-- documented treasury and key-management authority before any Solana mainnet use.
+- documented treasury and key-management authority before any future on-chain use.
 
-Until those controls have named owners and evidence, use synthetic school data and Solana devnet only.
+Until those controls have named owners and evidence, use synthetic school data and test-only payment scenarios.

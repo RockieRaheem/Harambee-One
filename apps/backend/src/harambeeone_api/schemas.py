@@ -1066,29 +1066,12 @@ class SupportPledgeVerify(BaseModel):
 
 class SupportPaymentDestinationCreate(BaseModel):
     school_id: uuid.UUID
-    channel: str = Field(pattern="^(schoolpay|bank|mobile_money|solana)$")
+    channel: str = Field(pattern="^(schoolpay|bank|mobile_money)$")
     label: str = Field(min_length=2, max_length=100)
     provider_name: str = Field(min_length=2, max_length=100)
     account_name: str = Field(min_length=2, max_length=160)
     account_reference: str = Field(min_length=3, max_length=100)
     instructions: str = Field(min_length=10, max_length=500)
-
-    @model_validator(mode="after")
-    def validate_solana_wallet(self):
-        if self.channel == "solana":
-            reference = self.account_reference.strip()
-            alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
-            decoded = 0
-            for char in reference:
-                position = alphabet.find(char)
-                if position < 0:
-                    raise ValueError("Enter a valid base58 Solana wallet address")
-                decoded = decoded * 58 + position
-            leading_zero_bytes = len(reference) - len(reference.lstrip("1"))
-            decoded_bytes = (decoded.bit_length() + 7) // 8
-            if leading_zero_bytes + decoded_bytes != 32:
-                raise ValueError("Enter a valid base58 Solana wallet address")
-        return self
 
 
 class SupportPaymentDestinationDecision(BaseModel):

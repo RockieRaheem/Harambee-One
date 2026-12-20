@@ -101,7 +101,7 @@ export default function SupportCampaigns() {
                 {Number(item.pending_amount) > 0 && <small>{money(item.pending_amount)} awaiting verification</small>}
               </div>
               <div className="support-card-actions">
-                <Link className="support-donate-action" href={`/support/${item.public_code}${isFunded ? '' : '#contribute'}`}>
+                <Link className="support-donate-action" href={`/support/${item.public_code}${isFunded ? '' : '#donate'}`}>
                   {isFunded ? <CheckCircle2 size={17}/> : <HeartHandshake size={17}/>} {isFunded ? 'View funded campaign' : 'Donate now'}
                 </Link>
                 {!isFunded && <Link className="support-record-action" href={`/support/${item.public_code}`}>View details <ArrowRight size={15}/></Link>}
