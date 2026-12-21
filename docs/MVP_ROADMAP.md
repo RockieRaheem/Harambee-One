@@ -490,6 +490,12 @@ routes passed, and the hosted Support page returned HTTP 200. Interactive
 school-wallet setup and donor browser acceptance remain outstanding, so the
 slice is not complete.
 
+2026-12-21: Simplified the donor workspace and Stellar checkout, added
+copyable wrap-safe wallet/payment details, and made cancelled Freighter signing
+resumable without creating a second checkout. Browser regression checks at
+390px, 768px, and 1440px pass with a full-length testnet address. Interactive
+wallet payment and school-ledger acceptance are still outstanding.
+
 2026-12-20: The user retired the Solana integration. Active checkout,
 confirmation API, wallet UI, program source and related dependencies were
 removed. A read-only database audit found no created intents or pending

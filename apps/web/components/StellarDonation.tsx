@@ -49,7 +49,18 @@ export default function StellarDonation({
   const [signedXdr, setSignedXdr] = useState('');
   const [confirmed, setConfirmed] = useState(false);
   const [checkoutKey, setCheckoutKey] = useState('');
+  const [copied, setCopied] = useState('');
   const storageKey = `harambeeone:stellar-testnet:${code}`;
+
+  async function copy(value: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(label);
+      window.setTimeout(() => setCopied(''), 2000);
+    } catch {
+      setError('Could not copy automatically. Select and copy the value shown.');
+    }
+  }
 
   useEffect(() => {
     try {
@@ -98,6 +109,78 @@ export default function StellarDonation({
     await onConfirmed(checkout.public_reference);
   }
 
+  async function sendWithFreighter(checkout: Intent, wallet: string) {
+    const network = await getNetwork();
+    if (network.error || network.networkPassphrase !== Networks.TESTNET) {
+      throw new Error('Switch Freighter to Stellar testnet before signing.');
+    }
+    const horizon = new Horizon.Server(HORIZON);
+    const account = await horizon.loadAccount(wallet);
+    const fee = await horizon.fetchBaseFee();
+    const seconds = Math.floor((Date.parse(checkout.expires_at) - Date.now()) / 1000);
+    if (seconds < 30) throw new Error('Checkout expired. Start a new checkout.');
+    const transaction = new TransactionBuilder(account, {
+      fee: String(fee),
+      networkPassphrase: Networks.TESTNET,
+    })
+      .addOperation(Operation.payment({
+        destination: checkout.recipient_address,
+        asset: Asset.native(),
+        amount: checkout.amount_xlm,
+      }))
+      .addMemo(Memo.text(checkout.memo))
+      .setTimeout(seconds)
+      .build();
+    const signed = await signTransaction(transaction.toXDR(), {
+      networkPassphrase: Networks.TESTNET,
+      address: wallet,
+    });
+    if (signed.error || !signed.signedTxXdr) {
+      throw new Error(signed.error?.message || 'Wallet signing was cancelled.');
+    }
+    const signedTransaction = TransactionBuilder.fromXDR(signed.signedTxXdr, Networks.TESTNET);
+    const digest = Array.from(signedTransaction.hash())
+      .map(byte => byte.toString(16).padStart(2, '0')).join('');
+    setHash(digest);
+    setSignedXdr(signed.signedTxXdr);
+    window.localStorage.setItem(
+      storageKey,
+      JSON.stringify({ intent: checkout, hash: digest, signedXdr: signed.signedTxXdr, mode: 'freighter' }),
+    );
+    try {
+      await horizon.submitTransaction(signedTransaction);
+    } catch {
+      // A network timeout may happen after broadcast; the independent proof check decides.
+    }
+    await confirm(checkout, digest);
+  }
+
+  async function resumeFreighter() {
+    if (!intent) return;
+    setBusy(true);
+    setError('');
+    try {
+      const wallet = address || await connect();
+      if (wallet !== intent.sender_address) {
+        throw new Error('Connect the same wallet used to prepare this checkout.');
+      }
+      await sendWithFreighter(intent, wallet);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Wallet signing could not be completed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function startOver() {
+    window.localStorage.removeItem(storageKey);
+    setIntent(null);
+    setHash('');
+    setSignedXdr('');
+    setCheckoutKey('');
+    setError('');
+  }
+
   async function donate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError('');
@@ -135,49 +218,7 @@ export default function StellarDonation({
       setIntent(checkout);
       window.localStorage.setItem(storageKey, JSON.stringify({ intent: checkout, hash: '', mode }));
       if (mode === 'external') return;
-      const network = await getNetwork();
-      if (network.error || network.networkPassphrase !== Networks.TESTNET) {
-        throw new Error('Switch Freighter to Stellar testnet before signing.');
-      }
-      const horizon = new Horizon.Server(HORIZON);
-      const account = await horizon.loadAccount(wallet);
-      const fee = await horizon.fetchBaseFee();
-      const seconds = Math.floor((Date.parse(checkout.expires_at) - Date.now()) / 1000);
-      if (seconds < 30) throw new Error('Checkout expired. Start a new checkout.');
-      const transaction = new TransactionBuilder(account, {
-        fee: String(fee),
-        networkPassphrase: Networks.TESTNET,
-      })
-        .addOperation(Operation.payment({
-          destination: checkout.recipient_address,
-          asset: Asset.native(),
-          amount: checkout.amount_xlm,
-        }))
-        .addMemo(Memo.text(checkout.memo))
-        .setTimeout(seconds)
-        .build();
-      const signed = await signTransaction(transaction.toXDR(), {
-        networkPassphrase: Networks.TESTNET,
-        address: wallet,
-      });
-      if (signed.error || !signed.signedTxXdr) {
-        throw new Error(signed.error?.message || 'Wallet signing was cancelled.');
-      }
-      const signedTransaction = TransactionBuilder.fromXDR(signed.signedTxXdr, Networks.TESTNET);
-      const digest = Array.from(signedTransaction.hash())
-        .map(byte => byte.toString(16).padStart(2, '0')).join('');
-      setHash(digest);
-      setSignedXdr(signed.signedTxXdr);
-      window.localStorage.setItem(
-        storageKey,
-        JSON.stringify({ intent: checkout, hash: digest, signedXdr: signed.signedTxXdr, mode }),
-      );
-      try {
-        await horizon.submitTransaction(signedTransaction);
-      } catch {
-        // A network timeout may happen after broadcast; the independent proof check decides.
-      }
-      await confirm(checkout, digest);
+      await sendWithFreighter(checkout, wallet);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Stellar donation could not be completed.');
     } finally {
@@ -236,21 +277,36 @@ export default function StellarDonation({
   }
 
   return (
-    <section className="payment-instruction">
-      <h3>Donate on Stellar testnet</h3>
-      <p>This is a testnet demonstration. Test XLM has no cash value; do not send real funds.</p>
-      <strong>Verified school wallet: {destination.account_reference}</strong>
-      <p>Send directly from a testnet-capable wallet. HarambeeOne never sees your secret key.</p>
+    <section className="stellar-checkout" aria-labelledby="stellar-checkout-title">
+      <header className="stellar-checkout-header">
+        <span className="stellar-network"><span aria-hidden="true" /> Stellar Testnet</span>
+        <h3 id="stellar-checkout-title">Donate with test XLM</h3>
+        <p>Send directly to the verified school wallet. Test XLM has no cash value; do not send real funds.</p>
+      </header>
+      <div className="stellar-address">
+        <span>Verified school wallet</span>
+        <div><code>{destination.account_reference}</code><button type="button" onClick={() => void copy(destination.account_reference, 'School wallet')}>{copied === 'School wallet' ? 'Copied' : 'Copy'}</button></div>
+      </div>
+      <p className="stellar-key-note">Your wallet signs the payment. HarambeeOne never asks for your secret key or recovery phrase.</p>
       {!intent && (
-        <div>
-          <button type="button" aria-pressed={mode === 'freighter'} onClick={() => setMode('freighter')}>Freighter checkout</button>
-          <button type="button" aria-pressed={mode === 'external'} onClick={() => setMode('external')}>Use another wallet</button>
+        <div className="stellar-wallet-choice" role="group" aria-label="Choose your wallet">
+          <button type="button" aria-pressed={mode === 'freighter'} onClick={() => setMode('freighter')}>Freighter</button>
+          <button type="button" aria-pressed={mode === 'external'} onClick={() => setMode('external')}>Another wallet</button>
         </div>
       )}
       {mode === 'freighter' && !address && !intent && <button type="button" onClick={() => { void connect().catch(reason => setError(reason instanceof Error ? reason.message : 'Wallet connection failed.')); }}>Connect Freighter</button>}
-      {mode === 'freighter' && address && <small>Connected: {address}</small>}
+      {mode === 'freighter' && address && <div className="stellar-connected"><span>Connected wallet</span><code>{address}</code></div>}
+      {intent && mode === 'freighter' && !hash && !confirmed && (
+        <div className="stellar-pending">
+          <h4>Checkout ready to sign</h4>
+          <p>{Date.parse(intent.expires_at) <= Date.now() ? 'This checkout has expired. Start a new one before sending funds.' : 'Use the same wallet to complete this payment. If you cancelled the prompt, you can try again without creating another checkout.'}</p>
+          {Date.parse(intent.expires_at) > Date.now()
+            ? <button type="button" disabled={busy} onClick={() => void resumeFreighter()}>{busy ? 'Opening wallet…' : 'Continue in Freighter'}</button>
+            : <button type="button" onClick={startOver}>Start a new checkout</button>}
+        </div>
+      )}
       {!confirmed && !intent && (
-        <form onSubmit={donate}>
+        <form className="stellar-form" onSubmit={donate}>
           {mode === 'external' && <label>Your testnet wallet public G-address
             <input name="sender_address" autoComplete="off" minLength={56} maxLength={56} required />
           </label>}
@@ -265,15 +321,21 @@ export default function StellarDonation({
           </button>
         </form>
       )}
-      {intent && mode === 'external' && !confirmed && (
-        <div>
+      {intent && mode === 'external' && !hash && !confirmed && (
+        <div className="stellar-manual">
           <p>In your testnet-capable wallet, send one native XLM payment with these exact details before {new Date(intent.expires_at).toLocaleString()}:</p>
-          <p>From: <code>{intent.sender_address}</code></p>
-          <p>To: <code>{intent.recipient_address}</code></p>
-          <p>Amount: <strong>{intent.amount_xlm} XLM</strong></p>
-          <p>Text memo: <code>{intent.memo}</code></p>
+          <dl>
+            {[
+              ['From wallet', intent.sender_address],
+              ['To school wallet', intent.recipient_address],
+              ['Amount', `${intent.amount_xlm} XLM`],
+              ['Text memo', intent.memo],
+            ].map(([label, value]) => (
+              <div key={label}><dt>{label}</dt><dd><code>{value}</code><button type="button" onClick={() => void copy(value, label)}>{copied === label ? 'Copied' : 'Copy'}</button></dd></div>
+            ))}
+          </dl>
           <p>Check the network, destination, amount and memo before approving. Do not send a second payment if verification is delayed.</p>
-          <form onSubmit={confirmExternal}>
+          <form className="stellar-form" onSubmit={confirmExternal}>
             <label>Testnet transaction hash
               <input name="transaction_hash" defaultValue={hash} minLength={64} maxLength={64} required autoComplete="off" />
             </label>
@@ -282,7 +344,7 @@ export default function StellarDonation({
         </div>
       )}
       {intent && hash && !confirmed && (
-        <div>
+        <div className="stellar-pending" role="status">
           <p>Verification pending. Retry the same transaction hash; do not pay twice.</p>
           <code>{hash}</code>
           <a
@@ -295,7 +357,7 @@ export default function StellarDonation({
           </button>
         </div>
       )}
-      {confirmed && <p>Verified on Stellar testnet. The campaign total and school ledger were updated.</p>}
+      {confirmed && <p className="stellar-success" role="status">Verified on Stellar testnet. The campaign total and school ledger were updated.</p>}
       {error && <p role="alert" className="support-inline-error">{error}</p>}
       {mode === 'freighter' && <a href="https://freighter.app/" target="_blank" rel="noopener noreferrer">Get Freighter</a>}
     </section>
