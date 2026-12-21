@@ -324,6 +324,12 @@ export default function StellarDonation({
       {intent && mode === 'external' && !hash && !confirmed && (
         <div className="stellar-manual">
           <p>In your testnet-capable wallet, send one native XLM payment with these exact details before {new Date(intent.expires_at).toLocaleString()}:</p>
+          {Date.parse(intent.expires_at) <= Date.now() && (
+            <div className="stellar-pending" role="status">
+              <p>This checkout has expired. If you have not sent the payment, start a new checkout. If you sent it before expiry, enter its transaction hash below to verify it.</p>
+              <button type="button" onClick={startOver}>Start a new checkout</button>
+            </div>
+          )}
           <dl>
             {[
               ['From wallet', intent.sender_address],
@@ -335,9 +341,10 @@ export default function StellarDonation({
             ))}
           </dl>
           <p>Check the network, destination, amount and memo before approving. Do not send a second payment if verification is delayed.</p>
+          <p>After your wallet confirms the payment, open its testnet activity, select this transfer, and copy its 64-character transaction hash (also called the transaction ID). You can also find the transfer in your <a href={`https://stellar.expert/explorer/testnet/account/${intent.sender_address}`} target="_blank" rel="noopener noreferrer">testnet wallet history</a>. The hash is not your wallet address or the memo.</p>
           <form className="stellar-form" onSubmit={confirmExternal}>
             <label>Testnet transaction hash
-              <input name="transaction_hash" defaultValue={hash} minLength={64} maxLength={64} required autoComplete="off" />
+              <input name="transaction_hash" defaultValue={hash} minLength={64} maxLength={64} required autoComplete="off" placeholder="Paste the transaction hash after sending" />
             </label>
             <button disabled={busy}>{busy ? 'Verifying…' : 'Verify my payment'}</button>
           </form>

@@ -7,11 +7,20 @@ import pytest
 from fastapi import HTTPException
 
 from harambeeone_api import stellar_payments
+from harambeeone_api.models import AuditEvent
+from harambeeone_api.support import create_public_stellar_intent
 
 SENDER = "GCO2IP3MJNUOKS4PUDI4C7LGGMQDJGXG3COYX3WSB4HHNAHKYV5YL3VC"
 RECIPIENT = "GBDVKE33GVVMBXX73OHIBRP6RAHKHHW2P4PQVV6UNOKQCOXU7GNUM4QI"
 DIGEST = "a" * 64
 MEMO = "H1:HSP-TEST"
+
+
+def test_stellar_checkout_audit_action_fits_database_column() -> None:
+    """A checkout must not fail after reserving a pledge due to audit text length."""
+    action = "stellar_checkout"
+    assert len(action) <= AuditEvent.__table__.c.action.type.length
+    assert action in create_public_stellar_intent.__code__.co_consts
 
 
 def _proof_data() -> tuple[dict, dict, dict]:

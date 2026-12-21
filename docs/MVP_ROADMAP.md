@@ -496,6 +496,15 @@ resumable without creating a second checkout. Browser regression checks at
 390px, 768px, and 1440px pass with a full-length testnet address. Interactive
 wallet payment and school-ledger acceptance are still outstanding.
 
+2026-12-22: A rollback-only checkout against the demo database reproduced SQLSTATE
+22001: the Stellar audit action exceeded the 20-character audit column. Shortened
+the action, then verified the same checkout creates successfully and rolls back
+without a persistent pledge. The donor UI now explains how to retrieve a testnet
+transaction hash and how to restart an expired, unsent checkout. All 164 backend
+tests pass (one skipped); Ruff, web lint, TypeScript validation, and the optimized
+55-route production build pass. Interactive wallet payment and school-ledger
+acceptance remain outstanding; this is not yet end-to-end proof.
+
 2026-12-20: The user retired the Solana integration. Active checkout,
 confirmation API, wallet UI, program source and related dependencies were
 removed. A read-only database audit found no created intents or pending

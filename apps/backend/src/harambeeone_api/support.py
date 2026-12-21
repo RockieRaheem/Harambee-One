@@ -1802,7 +1802,7 @@ def create_public_stellar_intent(
             school_id=support_case.school_id,
             entity_type="support_pledge",
             entity_id=pledge.id,
-            action="stellar_intent_created",
+            action="stellar_checkout",
             actor="public:donor",
             summary=f"Created testnet checkout {pledge.public_reference}",
         )
