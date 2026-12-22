@@ -296,6 +296,25 @@
   flex: 1 1 auto;
 }
 
+.stellar-hash-fallback {
+  padding: 12px;
+  border: 1px solid #e1e8df;
+  border-radius: 9px;
+  background: #fff;
+}
+
+.stellar-hash-fallback summary {
+  color: #24593e;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.stellar-hash-fallback[open] {
+  display: grid;
+  gap: 12px;
+}
+
 .stellar-pending {
   display: grid;
   gap: 10px;

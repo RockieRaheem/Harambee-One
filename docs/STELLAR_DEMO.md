@@ -69,16 +69,21 @@ cash value; the UGX equivalent is a fixed demonstration quote, not FX.
    whole-UGX amount below the remaining target, and approve the exact XLM
    payment to the displayed school address. The app includes its anonymous
    checkout memo. Do not hand-enter another payment.
-3. For another testnet-capable wallet, select **Use another wallet**, enter
+3. For another testnet-capable wallet, select **Other wallet**, enter
    only the donor's public G-address and amount, and obtain the checkout.
    Before its 30-minute deadline, send one native-XLM payment from that exact
    account to the shown school G-address with the exact XLM amount and text
-   memo. Paste the resulting testnet transaction hash into **Verify my
-   payment**. Never enter a secret key into HarambeeOne.
+   memo. After the wallet reports success, select **I sent the payment · Find
+   and verify it**. HarambeeOne finds the matching testnet transaction and
+   checks its hash independently on the server. If lookup is unavailable,
+   expand the manual-hash option and paste the transaction ID from the wallet
+   activity or testnet explorer. Never enter a secret key into HarambeeOne.
 4. If broadcast or confirmation times out, use **Retry verification**. The
    Freighter path re-broadcasts the same signed envelope; the external-wallet
-   path rechecks the same transaction hash. Neither step creates a new
-   payment. Check the testnet explorer before starting over.
+   path rechecks the same transaction hash. **Find payment again or correct
+   hash** returns an external-wallet donor to lookup without creating another
+   checkout. None of these steps creates a new payment. Check the testnet
+   explorer before starting over.
 5. After confirmation, the campaign's verified total and progress bar must
    rise by exactly the entered UGX-equivalent amount; pending no longer
    includes it. Tracking the contribution must show the official receipt.

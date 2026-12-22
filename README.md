@@ -34,14 +34,20 @@ redeployed; verify the deployed build separately before demonstrating it.
   passed 163 backend tests, including negative proof cases; Ruff, web ESLint,
   TypeScript validation, and the optimized web build passed locally. A
   separate opt-in isolated API test sent real test XLM and verified the
-  receipt, learner-ledger credit, and campaign progress. The hosted migration
-  and browser-wallet journey remain unverified.
+  receipt, learner-ledger credit, and campaign progress. The demo-only hosted
+  migration was subsequently verified; the interactive browser-wallet journey
+  remains unverified.
+- On 2026-12-23, the other-wallet checkout gained testnet transaction lookup
+  by exact sender and memo, with manual hash entry retained as a fallback.
+  Web lint, TypeScript validation, and the optimized 55-route build passed;
+  this does not replace an interactive donor-wallet acceptance test.
 - On 2026-12-20, the retired checkout was removed from active API, web,
   configuration, and dependencies. All 150 backend tests, Ruff, web ESLint,
   TypeScript validation, and the optimized web build passed locally.
 - Historical donation evidence and migrations remain intact. New pledges and
   school verification through retired payment methods are rejected.
-- The live schema is at Alembic revision `d6b8f3a1c205`.
+- The approved demo-only hosted schema reached Alembic revision
+  `a0c4e8f9d217` on 2026-12-20.
 - All 161 backend tests, Ruff, web ESLint, TypeScript validation, and the optimized 55-route production build pass.
 - Restricted-pilot controls, recent MFA for privileged actions, controlled learner-data lifecycle workflows, and role-minimized learner profiles are implemented.
 - Sensitive learner-profile disclosures create immutable, tenant-private, value-free access evidence; actual learner and guardian values are not copied into that evidence.
@@ -71,7 +77,7 @@ The active product serves the school bursar and the minimum learner, guardian, a
 - Guardian invitations, scoped consent, learner-assent handling, and consent withdrawal.
 - Optional privacy-minimized Gemma review with mandatory human publication approval.
 - Public campaign discovery, pledge tracking, verified settlement posting, and redacted outcomes.
-- Optional Stellar testnet checkout: Freighter can sign directly, or any testnet-capable wallet can send the exact XLM payment and provide its transaction hash; the server verifies the chain proof before posting the school receipt, learner credit, and campaign progress.
+- Optional Stellar testnet checkout: Freighter can sign directly, or a wallet supporting testnet native XLM and text memos can send the exact payment. The donor can ask the app to find the matching transaction instead of copying a hash; the server independently verifies proof before posting the school receipt, learner credit, and campaign progress.
 
 ### Deferred
 
@@ -130,8 +136,9 @@ payment destinations and separately confirms that the institution controls it.
 With `STELLAR_TESTNET_ENABLED=true`, a donor can connect Freighter on testnet
 or use another wallet that supports Stellar Testnet native-XLM payments with
 a text memo. The server issues a 30-minute checkout with an exact XLM amount
-and anonymous memo. An external-wallet donor sends that exact payment and
-enters its transaction hash. After either wallet submits, the server checks the
+and anonymous memo. An external-wallet donor sends that exact payment, then
+asks the app to find the matching testnet transfer; entering the transaction
+hash remains a fallback. After either wallet submits, the server checks the
 official Horizon testnet passphrase, transaction success, one native payment,
 sender, recipient, amount, memo, and time window. Only verified proof posts
 the official receipt and learner-ledger credit; the public progress bar reads

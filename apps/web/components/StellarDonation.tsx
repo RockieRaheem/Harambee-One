@@ -181,6 +181,16 @@ export default function StellarDonation({
     setError('');
   }
 
+  function correctExternalHash() {
+    if (!intent) return;
+    setHash('');
+    setError('');
+    window.localStorage.setItem(
+      storageKey,
+      JSON.stringify({ intent, hash: '', mode: 'external' }),
+    );
+  }
+
   async function donate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError('');
@@ -276,6 +286,42 @@ export default function StellarDonation({
     }
   }
 
+  async function findExternalPayment() {
+    if (!intent) return;
+    setBusy(true);
+    setError('');
+    try {
+      let page;
+      try {
+        page = await new Horizon.Server(HORIZON).transactions()
+          .forAccount(intent.sender_address).order('desc').limit(100).call();
+      } catch {
+        throw new Error('Could not reach Stellar Testnet. Wait a moment, then try finding your payment again. Do not send another payment.');
+      }
+      const payment = page.records.find(record =>
+        record.successful &&
+        record.source_account === intent.sender_address &&
+        record.memo_type === 'text' &&
+        record.memo === intent.memo &&
+        record.operation_count === 1 &&
+        Date.parse(record.created_at) <= Date.parse(intent.expires_at),
+      );
+      if (!payment) {
+        throw new Error('No matching testnet payment is visible yet. Check that your wallet says the transfer succeeded, then try again. You can also enter its transaction hash below.');
+      }
+      setHash(payment.hash);
+      window.localStorage.setItem(
+        storageKey,
+        JSON.stringify({ intent, hash: payment.hash, mode: 'external' }),
+      );
+      await confirm(intent, payment.hash);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not find the testnet payment. Try again or enter its hash below.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <section className="stellar-checkout" aria-labelledby="stellar-checkout-title">
       <header className="stellar-checkout-header">
@@ -291,7 +337,7 @@ export default function StellarDonation({
       {!intent && (
         <div className="stellar-wallet-choice" role="group" aria-label="Choose your wallet">
           <button type="button" aria-pressed={mode === 'freighter'} onClick={() => setMode('freighter')}>Freighter</button>
-          <button type="button" aria-pressed={mode === 'external'} onClick={() => setMode('external')}>Another wallet</button>
+          <button type="button" aria-pressed={mode === 'external'} onClick={() => setMode('external')}>Other wallet</button>
         </div>
       )}
       {mode === 'freighter' && !address && !intent && <button type="button" onClick={() => { void connect().catch(reason => setError(reason instanceof Error ? reason.message : 'Wallet connection failed.')); }}>Connect Freighter</button>}
@@ -307,6 +353,9 @@ export default function StellarDonation({
       )}
       {!confirmed && !intent && (
         <form className="stellar-form" onSubmit={donate}>
+          <p>{mode === 'external'
+            ? 'Use a wallet that can send native XLM on Stellar Testnet with a text memo. Copy its public G-address from the wallet’s Receive or Account screen.'
+            : 'Connect a Testnet Freighter wallet with enough test XLM. Freighter will show the payment for you to approve.'} Need test XLM? <a href="https://lab.stellar.org/account/fund" target="_blank" rel="noopener noreferrer">Use Stellar Lab’s testnet funding page</a>.</p>
           {mode === 'external' && <label>Your testnet wallet public G-address
             <input name="sender_address" autoComplete="off" minLength={56} maxLength={56} required />
           </label>}
@@ -323,10 +372,11 @@ export default function StellarDonation({
       )}
       {intent && mode === 'external' && !hash && !confirmed && (
         <div className="stellar-manual">
-          <p>In your testnet-capable wallet, send one native XLM payment with these exact details before {new Date(intent.expires_at).toLocaleString()}:</p>
+          <h4>Step 1 · Send the test payment</h4>
+          <p>Open your testnet wallet. Send one native XLM payment using the exact details below before {new Date(intent.expires_at).toLocaleString()}.</p>
           {Date.parse(intent.expires_at) <= Date.now() && (
             <div className="stellar-pending" role="status">
-              <p>This checkout has expired. If you have not sent the payment, start a new checkout. If you sent it before expiry, enter its transaction hash below to verify it.</p>
+              <p>This checkout has expired. If you have not sent the payment, start a new checkout. If you sent it before expiry, find and verify it below.</p>
               <button type="button" onClick={startOver}>Start a new checkout</button>
             </div>
           )}
@@ -340,14 +390,20 @@ export default function StellarDonation({
               <div key={label}><dt>{label}</dt><dd><code>{value}</code><button type="button" onClick={() => void copy(value, label)}>{copied === label ? 'Copied' : 'Copy'}</button></dd></div>
             ))}
           </dl>
-          <p>Check the network, destination, amount and memo before approving. Do not send a second payment if verification is delayed.</p>
-          <p>After your wallet confirms the payment, open its testnet activity, select this transfer, and copy its 64-character transaction hash (also called the transaction ID). You can also find the transfer in your <a href={`https://stellar.expert/explorer/testnet/account/${intent.sender_address}`} target="_blank" rel="noopener noreferrer">testnet wallet history</a>. The hash is not your wallet address or the memo.</p>
-          <form className="stellar-form" onSubmit={confirmExternal}>
-            <label>Testnet transaction hash
-              <input name="transaction_hash" defaultValue={hash} minLength={64} maxLength={64} required autoComplete="off" placeholder="Paste the transaction hash after sending" />
-            </label>
-            <button disabled={busy}>{busy ? 'Verifying…' : 'Verify my payment'}</button>
-          </form>
+          <p>Check the network, destination, amount and text memo before approving. Do not send a second payment if verification is delayed.</p>
+          <h4>Step 2 · Confirm your donation</h4>
+          <p>Once your wallet says the payment succeeded, select this button. We will look for the matching testnet transfer and verify it securely. No transaction hash is needed.</p>
+          <button type="button" disabled={busy} onClick={() => void findExternalPayment()}>{busy ? 'Looking for your payment…' : 'I sent the payment · Find and verify it'}</button>
+          <details className="stellar-hash-fallback">
+            <summary>Have a transaction hash? Enter it manually</summary>
+            <p>Find the 64-character transaction ID in your wallet activity or <a href={`https://stellar.expert/explorer/testnet/account/${intent.sender_address}`} target="_blank" rel="noopener noreferrer">testnet wallet history</a>. It is not your G-address or the memo.</p>
+            <form className="stellar-form" onSubmit={confirmExternal}>
+              <label>Testnet transaction hash
+                <input name="transaction_hash" defaultValue={hash} minLength={64} maxLength={64} required autoComplete="off" placeholder="Paste the hash after sending" />
+              </label>
+              <button disabled={busy}>{busy ? 'Verifying…' : 'Verify with transaction hash'}</button>
+            </form>
+          </details>
         </div>
       )}
       {intent && hash && !confirmed && (
@@ -362,6 +418,7 @@ export default function StellarDonation({
           <button type="button" disabled={busy} onClick={() => { void retry(); }}>
             {busy ? 'Checking…' : 'Retry verification'}
           </button>
+          {mode === 'external' && <button type="button" disabled={busy} onClick={correctExternalHash}>Find payment again or correct hash</button>}
         </div>
       )}
       {confirmed && <p className="stellar-success" role="status">Verified on Stellar testnet. The campaign total and school ledger were updated.</p>}

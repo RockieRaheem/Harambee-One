@@ -505,6 +505,15 @@ tests pass (one skipped); Ruff, web lint, TypeScript validation, and the optimiz
 55-route production build pass. Interactive wallet payment and school-ledger
 acceptance remain outstanding; this is not yet end-to-end proof.
 
+2026-12-23: Simplified the other-wallet donor path into send and confirm steps.
+After a donor reports a successful wallet payment, the browser looks up the
+recent testnet transaction by the exact sender and checkout memo, then passes
+its hash to the unchanged independent server proof verifier. Manual hash entry
+and correction remain available if lookup fails, without asking for secret
+keys or creating another checkout. Web ESLint, direct TypeScript validation,
+and the optimized 55-route build pass. An interactive external-wallet donation
+and resulting school-ledger acceptance are still required before completion.
+
 2026-12-20: The user retired the Solana integration. Active checkout,
 confirmation API, wallet UI, program source and related dependencies were
 removed. A read-only database audit found no created intents or pending
