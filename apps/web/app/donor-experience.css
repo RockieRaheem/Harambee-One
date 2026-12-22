@@ -75,8 +75,8 @@
 
 .stellar-checkout {
   display: grid;
-  gap: 18px;
-  margin-top: 22px;
+  gap: 16px;
+  margin-top: 16px;
   padding: clamp(16px, 2vw, 22px);
   border: 1px solid #dce7dc;
   border-radius: 16px;
@@ -129,6 +129,37 @@
   color: #526459;
   font-size: 12px;
   line-height: 1.6;
+}
+
+.stellar-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e2ebe1;
+}
+
+.stellar-steps span {
+  padding: 7px 4px;
+  border-radius: 7px;
+  color: #78877b;
+  font-size: 11px;
+  font-weight: 750;
+  text-align: center;
+}
+
+.stellar-steps .current {
+  color: #17452f;
+  background: #e4f2e5;
+}
+
+.stellar-steps .done {
+  color: #29694a;
+}
+
+.stellar-checkout .stellar-mode-help,
+.stellar-checkout .stellar-form-help {
+  font-size: 12px;
 }
 
 .stellar-address,
@@ -258,10 +289,104 @@
   margin: 4px 0 0;
 }
 
+.stellar-checkout .stellar-primary {
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 10px;
+  background: #1e583b;
+  color: #fff;
+  font-weight: 750;
+}
+
+.stellar-checkout .stellar-primary:disabled {
+  opacity: .65;
+  cursor: wait;
+}
+
 .stellar-manual {
   display: grid;
   gap: 12px;
 }
+
+.stellar-payment-heading {
+  display: grid;
+  gap: 5px;
+}
+
+.stellar-payment-heading span {
+  color: #397450;
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+}
+
+.stellar-payment-heading h4 {
+  margin: 0;
+  font-size: 19px;
+}
+
+.stellar-payment-heading small {
+  color: #68796b;
+  font-size: 11px;
+}
+
+.stellar-payment-fields {
+  display: grid;
+  gap: 8px;
+}
+
+.stellar-payment-fields > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px 10px;
+  padding: 12px;
+  border: 1px solid #dce7dc;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.stellar-payment-fields span {
+  grid-column: 1 / -1;
+  color: #5c6e61;
+  font-size: 11px;
+  font-weight: 750;
+}
+
+.stellar-payment-fields code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  font-size: 11px;
+}
+
+.stellar-checkout .stellar-payment-fields button {
+  width: auto;
+  margin: 0;
+  padding: 7px 9px;
+  border: 1px solid #cdddcf;
+  background: #f0f6f0;
+  color: #204d35;
+  white-space: nowrap;
+}
+
+.stellar-checkout .stellar-safety {
+  padding-left: 10px;
+  border-left: 2px solid #c7a35c;
+}
+
+.stellar-confirm-step {
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 15px;
+  border-top: 1px solid #e2ebe1;
+}
+
+.stellar-confirm-step h4 { margin: 0; }
 
 .stellar-manual dl {
   display: grid;
@@ -315,6 +440,12 @@
   gap: 12px;
 }
 
+.stellar-hash-fallback label {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+}
+
 .stellar-pending {
   display: grid;
   gap: 10px;
@@ -333,12 +464,18 @@
 }
 
 .stellar-success {
-  padding: 12px;
+  display: grid;
+  gap: 8px;
+  padding: 16px;
   border-radius: 9px;
   background: #e7f4e9;
   color: #17512f !important;
   font-weight: 700;
 }
+
+.stellar-success strong { font-size: 17px; }
+.stellar-success span { font-size: 12px; overflow-wrap: anywhere; }
+.stellar-success a { color: #17512f; font-size: 12px; text-underline-offset: 3px; }
 
 .stellar-checkout .support-inline-error {
   margin: 0;
@@ -355,6 +492,23 @@
   border: 1px solid #e4e7e0;
   border-left: 3px solid #c7a35c;
   border-radius: 8px;
+}
+
+.support-track-disclosure {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid #e4e8e0;
+}
+
+.support-track-disclosure summary {
+  color: #355644;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.support-track-disclosure .support-track {
+  margin-top: 12px;
 }
 
 /* The donor account uses the same typography and spacing as the campaign journey. */

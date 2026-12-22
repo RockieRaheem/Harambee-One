@@ -65,23 +65,25 @@ cash value; the UGX equivalent is a fixed demonstration quote, not FX.
 1. Open the public campaign page and record its verified amount and remaining
    target before donating. Use the Stellar testnet panel, not the manual
    payment form.
-2. For Freighter, select **Testnet**, connect the donor wallet, enter a small
-   whole-UGX amount below the remaining target, and approve the exact XLM
+2. For Freighter, switch the extension to **Testnet**, select **Freighter · in this browser**, enter a small
+   whole-UGX amount below the remaining target, select **Review payment in Freighter**, and approve the exact XLM
    payment to the displayed school address. The app includes its anonymous
    checkout memo. Do not hand-enter another payment.
-3. For another testnet-capable wallet, select **Other wallet**, enter
-   only the donor's public G-address and amount, and obtain the checkout.
+3. For another testnet-capable wallet, select **Another testnet wallet**, enter
+   only the donor's public G-address and amount, and select **Continue to payment details**.
    Before its 30-minute deadline, send one native-XLM payment from that exact
    account to the shown school G-address with the exact XLM amount and text
-   memo. After the wallet reports success, select **I sent the payment · Find
-   and verify it**. HarambeeOne finds the matching testnet transaction and
+   memo. After the wallet reports success, select **Check my payment**.
+   HarambeeOne finds the matching testnet transaction and
    checks its hash independently on the server. If lookup is unavailable,
    expand the manual-hash option and paste the transaction ID from the wallet
    activity or testnet explorer. Never enter a secret key into HarambeeOne.
-4. If broadcast or confirmation times out, use **Retry verification**. The
+4. If the payment has not appeared on Testnet yet, wait and select
+   **Check my payment** again; do not pay twice. If broadcast or confirmation
+   times out after a transaction ID is found, use **Retry verification**. The
    Freighter path re-broadcasts the same signed envelope; the external-wallet
-   path rechecks the same transaction hash. **Find payment again or correct
-   hash** returns an external-wallet donor to lookup without creating another
+   path rechecks the same transaction hash. **Try automatic lookup or correct
+   the ID** returns an external-wallet donor to lookup without creating another
    checkout. None of these steps creates a new payment. Check the testnet
    explorer before starting over.
 5. After confirmation, the campaign's verified total and progress bar must

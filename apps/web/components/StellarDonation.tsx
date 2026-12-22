@@ -48,9 +48,22 @@ export default function StellarDonation({
   const [hash, setHash] = useState('');
   const [signedXdr, setSignedXdr] = useState('');
   const [confirmed, setConfirmed] = useState(false);
+  const [receiptNo, setReceiptNo] = useState<string | null>(null);
   const [checkoutKey, setCheckoutKey] = useState('');
   const [copied, setCopied] = useState('');
   const storageKey = `harambeeone:stellar-testnet:${code}`;
+
+  function saveCheckout(record: { intent: Intent; hash: string; signedXdr?: string; mode: 'freighter' | 'external' }) {
+    try { window.localStorage.setItem(storageKey, JSON.stringify(record)); } catch {
+      // Restricted browser storage must not block payment or verification.
+    }
+  }
+
+  function clearCheckout() {
+    try { window.localStorage.removeItem(storageKey); } catch {
+      // The verified result remains visible even when storage is unavailable.
+    }
+  }
 
   async function copy(value: string, label: string) {
     try {
@@ -102,10 +115,11 @@ export default function StellarDonation({
         body: JSON.stringify({ transaction_hash: digest }),
       },
     );
-    const result = await response.json();
+    const result = await response.json() as { detail?: string; receipt_no?: string };
     if (!response.ok) throw new Error(result.detail || 'Transaction has not been verified yet. Retry confirmation.');
+    setReceiptNo(result.receipt_no || null);
     setConfirmed(true);
-    window.localStorage.removeItem(storageKey);
+    clearCheckout();
     await onConfirmed(checkout.public_reference);
   }
 
@@ -143,10 +157,7 @@ export default function StellarDonation({
       .map(byte => byte.toString(16).padStart(2, '0')).join('');
     setHash(digest);
     setSignedXdr(signed.signedTxXdr);
-    window.localStorage.setItem(
-      storageKey,
-      JSON.stringify({ intent: checkout, hash: digest, signedXdr: signed.signedTxXdr, mode: 'freighter' }),
-    );
+    saveCheckout({ intent: checkout, hash: digest, signedXdr: signed.signedTxXdr, mode: 'freighter' });
     try {
       await horizon.submitTransaction(signedTransaction);
     } catch {
@@ -173,7 +184,7 @@ export default function StellarDonation({
   }
 
   function startOver() {
-    window.localStorage.removeItem(storageKey);
+    clearCheckout();
     setIntent(null);
     setHash('');
     setSignedXdr('');
@@ -185,10 +196,7 @@ export default function StellarDonation({
     if (!intent) return;
     setHash('');
     setError('');
-    window.localStorage.setItem(
-      storageKey,
-      JSON.stringify({ intent, hash: '', mode: 'external' }),
-    );
+    saveCheckout({ intent, hash: '', mode: 'external' });
   }
 
   async function donate(event: FormEvent<HTMLFormElement>) {
@@ -226,7 +234,7 @@ export default function StellarDonation({
       const checkout = await response.json() as Intent & { detail?: string };
       if (!response.ok) throw new Error(checkout.detail || 'Checkout could not be created.');
       setIntent(checkout);
-      window.localStorage.setItem(storageKey, JSON.stringify({ intent: checkout, hash: '', mode }));
+      saveCheckout({ intent: checkout, hash: '', mode });
       if (mode === 'external') return;
       await sendWithFreighter(checkout, wallet);
     } catch (reason) {
@@ -271,10 +279,7 @@ export default function StellarDonation({
       return;
     }
     setHash(digest);
-    window.localStorage.setItem(
-      storageKey,
-      JSON.stringify({ intent, hash: digest, mode: 'external' }),
-    );
+    saveCheckout({ intent, hash: digest, mode: 'external' });
     setBusy(true);
     setError('');
     try {
@@ -307,13 +312,10 @@ export default function StellarDonation({
         Date.parse(record.created_at) <= Date.parse(intent.expires_at),
       );
       if (!payment) {
-        throw new Error('No matching testnet payment is visible yet. Check that your wallet says the transfer succeeded, then try again. You can also enter its transaction hash below.');
+        throw new Error('We cannot see this payment on Stellar Testnet yet. If your wallet still shows pending, wait a moment. If it says successful, check the network, amount and memo, then try again. Do not send it twice.');
       }
       setHash(payment.hash);
-      window.localStorage.setItem(
-        storageKey,
-        JSON.stringify({ intent, hash: payment.hash, mode: 'external' }),
-      );
+      saveCheckout({ intent, hash: payment.hash, mode: 'external' });
       await confirm(intent, payment.hash);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not find the testnet payment. Try again or enter its hash below.');
@@ -326,77 +328,72 @@ export default function StellarDonation({
     <section className="stellar-checkout" aria-labelledby="stellar-checkout-title">
       <header className="stellar-checkout-header">
         <span className="stellar-network"><span aria-hidden="true" /> Stellar Testnet</span>
-        <h3 id="stellar-checkout-title">Donate with test XLM</h3>
-        <p>Send directly to the verified school wallet. Test XLM has no cash value; do not send real funds.</p>
+        <h3 id="stellar-checkout-title">Make a test donation</h3>
+        <p>Choose an amount, pay with your testnet wallet, and see your verified contribution here. Test XLM has no cash value.</p>
       </header>
-      <div className="stellar-address">
-        <span>Verified school wallet</span>
-        <div><code>{destination.account_reference}</code><button type="button" onClick={() => void copy(destination.account_reference, 'School wallet')}>{copied === 'School wallet' ? 'Copied' : 'Copy'}</button></div>
+      <div className="stellar-steps" aria-label="Donation progress">
+        <span className={!intent ? 'current' : 'done'}>1 · Choose</span>
+        <span className={intent && !confirmed ? 'current' : confirmed ? 'done' : ''}>2 · Pay</span>
+        <span className={confirmed ? 'current' : ''}>3 · Verified</span>
       </div>
-      <p className="stellar-key-note">Your wallet signs the payment. HarambeeOne never asks for your secret key or recovery phrase.</p>
       {!intent && (
-        <div className="stellar-wallet-choice" role="group" aria-label="Choose your wallet">
-          <button type="button" aria-pressed={mode === 'freighter'} onClick={() => setMode('freighter')}>Freighter</button>
-          <button type="button" aria-pressed={mode === 'external'} onClick={() => setMode('external')}>Other wallet</button>
-        </div>
+        <>
+          <div className="stellar-wallet-choice" role="group" aria-label="Choose your wallet">
+            <button type="button" aria-pressed={mode === 'freighter'} onClick={() => { setMode('freighter'); setError(''); }}>Freighter · in this browser</button>
+            <button type="button" aria-pressed={mode === 'external'} onClick={() => { setMode('external'); setError(''); }}>Another testnet wallet</button>
+          </div>
+          <p className="stellar-mode-help">{mode === 'freighter'
+            ? 'We will open Freighter to approve the exact payment. No copying needed.'
+            : 'Use a wallet that can send testnet XLM with a text memo. We will show exactly what to copy.'}</p>
+        </>
       )}
-      {mode === 'freighter' && !address && !intent && <button type="button" onClick={() => { void connect().catch(reason => setError(reason instanceof Error ? reason.message : 'Wallet connection failed.')); }}>Connect Freighter</button>}
-      {mode === 'freighter' && address && <div className="stellar-connected"><span>Connected wallet</span><code>{address}</code></div>}
       {intent && mode === 'freighter' && !hash && !confirmed && (
         <div className="stellar-pending">
-          <h4>Checkout ready to sign</h4>
-          <p>{Date.parse(intent.expires_at) <= Date.now() ? 'This checkout has expired. Start a new one before sending funds.' : 'Use the same wallet to complete this payment. If you cancelled the prompt, you can try again without creating another checkout.'}</p>
+          <h4>Ready in Freighter</h4>
+          <p>{Date.parse(intent.expires_at) <= Date.now() ? 'This checkout expired. If you did not pay, prepare a new one.' : 'Approve the payment in your wallet. If you closed its prompt, you can reopen the same checkout safely.'}</p>
           {Date.parse(intent.expires_at) > Date.now()
-            ? <button type="button" disabled={busy} onClick={() => void resumeFreighter()}>{busy ? 'Opening wallet…' : 'Continue in Freighter'}</button>
+            ? <button className="stellar-primary" type="button" disabled={busy} onClick={() => void resumeFreighter()}>{busy ? 'Opening wallet…' : 'Open Freighter again'}</button>
             : <button type="button" onClick={startOver}>Start a new checkout</button>}
         </div>
       )}
       {!confirmed && !intent && (
         <form className="stellar-form" onSubmit={donate}>
-          <p>{mode === 'external'
-            ? 'Use a wallet that can send native XLM on Stellar Testnet with a text memo. Copy its public G-address from the wallet’s Receive or Account screen.'
-            : 'Connect a Testnet Freighter wallet with enough test XLM. Freighter will show the payment for you to approve.'} Need test XLM? <a href="https://lab.stellar.org/account/fund" target="_blank" rel="noopener noreferrer">Use Stellar Lab’s testnet funding page</a>.</p>
           {mode === 'external' && <label>Your testnet wallet public G-address
-            <input name="sender_address" autoComplete="off" minLength={56} maxLength={56} required />
+            <input name="sender_address" autoComplete="off" minLength={56} maxLength={56} required placeholder="Copy from your wallet’s Receive screen" />
           </label>}
           <label>Donation amount (UGX equivalent)
             <input name="amount" type="number" min="1" max={remaining} step="1" required />
           </label>
-          <label>Name shown to school (optional)
-            <input name="donor_display_name" maxLength={100} />
-          </label>
-          <button disabled={busy || remaining <= 0}>
-            {busy ? 'Preparing checkout…' : mode === 'external' ? 'Get exact testnet payment details' : 'Donate test XLM with Freighter'}
+          <details className="stellar-hash-fallback"><summary>Add a name shown to the school (optional)</summary>
+            <label>Name shown to school<input name="donor_display_name" maxLength={100} placeholder="Leave blank to donate anonymously" /></label>
+          </details>
+          <button className="stellar-primary" disabled={busy || remaining <= 0}>
+            {busy ? 'Preparing your donation…' : mode === 'external' ? 'Continue to payment details' : 'Review payment in Freighter'}
           </button>
+          <p className="stellar-form-help">Need test XLM? <a href="https://lab.stellar.org/account/fund" target="_blank" rel="noopener noreferrer">Fund your testnet wallet</a>. Never use real funds.</p>
         </form>
       )}
       {intent && mode === 'external' && !hash && !confirmed && (
         <div className="stellar-manual">
-          <h4>Step 1 · Send the test payment</h4>
-          <p>Open your testnet wallet. Send one native XLM payment using the exact details below before {new Date(intent.expires_at).toLocaleString()}.</p>
+          <div className="stellar-payment-heading"><div><span>Payment ready</span><h4>Send exactly {intent.amount_xlm} test XLM</h4></div><small>Expires {new Date(intent.expires_at).toLocaleString()}</small></div>
+          <p>In the wallet for <strong>{intent.sender_address.slice(0, 6)}…{intent.sender_address.slice(-6)}</strong>, choose Stellar Testnet and send one native XLM payment. Copy both fields below into your wallet.</p>
           {Date.parse(intent.expires_at) <= Date.now() && (
             <div className="stellar-pending" role="status">
-              <p>This checkout has expired. If you have not sent the payment, start a new checkout. If you sent it before expiry, find and verify it below.</p>
+              <p>This checkout has expired. If you have not paid, start a new one. If you paid before expiry, check that payment below. Do not pay twice.</p>
               <button type="button" onClick={startOver}>Start a new checkout</button>
             </div>
           )}
-          <dl>
-            {[
-              ['From wallet', intent.sender_address],
-              ['To school wallet', intent.recipient_address],
-              ['Amount', `${intent.amount_xlm} XLM`],
-              ['Text memo', intent.memo],
-            ].map(([label, value]) => (
-              <div key={label}><dt>{label}</dt><dd><code>{value}</code><button type="button" onClick={() => void copy(value, label)}>{copied === label ? 'Copied' : 'Copy'}</button></dd></div>
-            ))}
-          </dl>
-          <p>Check the network, destination, amount and text memo before approving. Do not send a second payment if verification is delayed.</p>
-          <h4>Step 2 · Confirm your donation</h4>
-          <p>Once your wallet says the payment succeeded, select this button. We will look for the matching testnet transfer and verify it securely. No transaction hash is needed.</p>
-          <button type="button" disabled={busy} onClick={() => void findExternalPayment()}>{busy ? 'Looking for your payment…' : 'I sent the payment · Find and verify it'}</button>
+          <div className="stellar-payment-fields">
+            <div><span>To · verified school wallet</span><code>{intent.recipient_address}</code><button type="button" onClick={() => void copy(intent.recipient_address, 'School wallet')}>{copied === 'School wallet' ? 'Copied' : 'Copy address'}</button></div>
+            <div><span>Text memo · required</span><code>{intent.memo}</code><button type="button" onClick={() => void copy(intent.memo, 'Memo')}>{copied === 'Memo' ? 'Copied' : 'Copy memo'}</button></div>
+          </div>
+          <p className="stellar-safety">Check the amount, school wallet, network and text memo in your wallet before approving. Never send a second payment just because verification is delayed.</p>
+          <div className="stellar-confirm-step"><h4>Paid in your wallet?</h4><p>After your wallet reports success, we can find and verify the matching transfer automatically.</p>
+            <button className="stellar-primary" type="button" disabled={busy} onClick={() => void findExternalPayment()}>{busy ? 'Checking Stellar Testnet…' : 'Check my payment'}</button>
+          </div>
           <details className="stellar-hash-fallback">
-            <summary>Have a transaction hash? Enter it manually</summary>
-            <p>Find the 64-character transaction ID in your wallet activity or <a href={`https://stellar.expert/explorer/testnet/account/${intent.sender_address}`} target="_blank" rel="noopener noreferrer">testnet wallet history</a>. It is not your G-address or the memo.</p>
+            <summary>Payment not found? Other ways to verify</summary>
+            <p>If your wallet shows a successful transfer, wait a moment and try checking again. You can also find its 64-character transaction ID in your <a href={`https://stellar.expert/explorer/testnet/account/${intent.sender_address}`} target="_blank" rel="noopener noreferrer">testnet wallet history</a>. It is not your G-address or the memo.</p>
             <form className="stellar-form" onSubmit={confirmExternal}>
               <label>Testnet transaction hash
                 <input name="transaction_hash" defaultValue={hash} minLength={64} maxLength={64} required autoComplete="off" placeholder="Paste the hash after sending" />
@@ -404,12 +401,13 @@ export default function StellarDonation({
               <button disabled={busy}>{busy ? 'Verifying…' : 'Verify with transaction hash'}</button>
             </form>
           </details>
+          {error && <p role="alert" className="support-inline-error">{error}</p>}
         </div>
       )}
       {intent && hash && !confirmed && (
         <div className="stellar-pending" role="status">
-          <p>Verification pending. Retry the same transaction hash; do not pay twice.</p>
-          <code>{hash}</code>
+          <h4>Transaction found · verification pending</h4>
+          <p>We have a transaction ID but have not yet confirmed the school credit. Check the same transaction again; do not send another payment.</p>
           <a
             href={`https://stellar.expert/explorer/testnet/tx/${hash}`}
             target="_blank"
@@ -418,12 +416,13 @@ export default function StellarDonation({
           <button type="button" disabled={busy} onClick={() => { void retry(); }}>
             {busy ? 'Checking…' : 'Retry verification'}
           </button>
-          {mode === 'external' && <button type="button" disabled={busy} onClick={correctExternalHash}>Find payment again or correct hash</button>}
+          {mode === 'external' && <button type="button" disabled={busy} onClick={correctExternalHash}>Try automatic lookup or correct the ID</button>}
         </div>
       )}
-      {confirmed && <p className="stellar-success" role="status">Verified on Stellar testnet. The campaign total and school ledger were updated.</p>}
-      {error && <p role="alert" className="support-inline-error">{error}</p>}
-      {mode === 'freighter' && <a href="https://freighter.app/" target="_blank" rel="noopener noreferrer">Get Freighter</a>}
+      {confirmed && intent && <div className="stellar-success" role="status"><strong>Donation verified</strong><p>The school receipt was issued and the campaign progress was updated.</p>{receiptNo && <span>Receipt {receiptNo}</span>}<span>Tracking reference {intent.public_reference}</span>{hash && <a href={`https://stellar.expert/explorer/testnet/tx/${hash}`} target="_blank" rel="noopener noreferrer">View testnet payment</a>}</div>}
+      {error && (!intent || mode !== 'external' || !!hash) && <p role="alert" className="support-inline-error">{error}</p>}
+      <p className="stellar-key-note">Testnet demonstration only · No real money. Your wallet signs the payment; HarambeeOne never asks for your secret key.</p>
+      {!intent && mode === 'freighter' && <a className="stellar-help" href="https://freighter.app/" target="_blank" rel="noopener noreferrer">New to Stellar? Get Freighter</a>}
     </section>
   );
 }

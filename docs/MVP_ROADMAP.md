@@ -514,6 +514,15 @@ keys or creating another checkout. Web ESLint, direct TypeScript validation,
 and the optimized 55-route build pass. An interactive external-wallet donation
 and resulting school-ledger acceptance are still required before completion.
 
+2026-12-23: Reworked the donor checkout into a single choose/pay/verified flow.
+The external-wallet path now presents only the destination and required memo
+after choosing an amount, verifies by automatic lookup, and keeps the hash
+fallback behind a recovery disclosure. Successful confirmation shows the
+receipt and reference in place; generic reference tracking is optional and
+its errors no longer appear as checkout failures. Web ESLint, TypeScript,
+and the optimized 55-route build pass. An interactive donor-wallet payment
+and school-ledger check are still outstanding.
+
 2026-12-20: The user retired the Solana integration. Active checkout,
 confirmation API, wallet UI, program source and related dependencies were
 removed. A read-only database audit found no created intents or pending

@@ -41,6 +41,9 @@ redeployed; verify the deployed build separately before demonstrating it.
   by exact sender and memo, with manual hash entry retained as a fallback.
   Web lint, TypeScript validation, and the optimized 55-route build passed;
   this does not replace an interactive donor-wallet acceptance test.
+- The donor checkout now keeps amount, payment, automatic verification, and
+  receipt in one step-by-step panel. Manual hash entry and older-reference
+  tracking remain optional recovery paths, not required donation steps.
 - On 2026-12-20, the retired checkout was removed from active API, web,
   configuration, and dependencies. All 150 backend tests, Ruff, web ESLint,
   TypeScript validation, and the optimized web build passed locally.
