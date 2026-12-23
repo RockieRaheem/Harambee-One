@@ -1,11 +1,12 @@
 'use client';
 
 import {
+  getAddress,
   getNetwork,
   isConnected,
   requestAccess,
   signTransaction,
-} from '@stellar/freighter-api';
+} from '@stellar/varial-sdk';
 import {
   Asset,
   Horizon,
@@ -95,15 +96,23 @@ export default function StellarDonation({
   async function connect() {
     setError('');
     const installed = await isConnected();
-    if (!installed.isConnected) throw new Error('Install Freighter to donate with Stellar.');
+    if (!installed.isConnected) throw new Error('Varial was not detected in this browser. Unlock the extension, allow it on this site, then refresh the page.');
     const result = await requestAccess();
-    if (result.error || !result.address) throw new Error(result.error?.message || 'Wallet access was denied.');
+    if (result.error || !result.address) throw new Error(result.error?.message || 'Unlock Varial and approve this site to connect your wallet.');
     const network = await getNetwork();
     if (network.error || network.networkPassphrase !== Networks.TESTNET) {
-      throw new Error('Switch Freighter to Stellar testnet before donating.');
+      setAddress('');
+      throw new Error('Switch Varial to Stellar Testnet, then connect again. Do not use Mainnet funds.');
     }
     setAddress(result.address);
     return result.address;
+  }
+
+  async function connectVarial() {
+    setBusy(true);
+    try { await connect(); } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Varial could not connect. Unlock the extension and try again.');
+    } finally { setBusy(false); }
   }
 
   async function confirm(checkout: Intent, digest: string) {
@@ -126,7 +135,7 @@ export default function StellarDonation({
   async function sendWithFreighter(checkout: Intent, wallet: string) {
     const network = await getNetwork();
     if (network.error || network.networkPassphrase !== Networks.TESTNET) {
-      throw new Error('Switch Freighter to Stellar testnet before signing.');
+      throw new Error('Switch Varial to Stellar Testnet before signing.');
     }
     const horizon = new Horizon.Server(HORIZON);
     const account = await horizon.loadAccount(wallet);
@@ -145,6 +154,10 @@ export default function StellarDonation({
       .addMemo(Memo.text(checkout.memo))
       .setTimeout(seconds)
       .build();
+    const selected = await getAddress();
+    if (selected.error || selected.address !== wallet || wallet !== checkout.sender_address) {
+      throw new Error('Varial switched accounts. Select the wallet used for this checkout before signing.');
+    }
     const signed = await signTransaction(transaction.toXDR(), {
       networkPassphrase: Networks.TESTNET,
       address: wallet,
@@ -171,7 +184,7 @@ export default function StellarDonation({
     setBusy(true);
     setError('');
     try {
-      const wallet = address || await connect();
+      const wallet = await connect();
       if (wallet !== intent.sender_address) {
         throw new Error('Connect the same wallet used to prepare this checkout.');
       }
@@ -192,6 +205,10 @@ export default function StellarDonation({
     setError('');
   }
 
+  function abandonUnsentCheckout() {
+    if (window.confirm('Only start a new checkout if you have NOT sent this payment. Already paid? Cancel and use Check my payment instead.')) startOver();
+  }
+
   function correctExternalHash() {
     if (!intent) return;
     setHash('');
@@ -207,7 +224,7 @@ export default function StellarDonation({
       const form = new FormData(event.currentTarget);
       const wallet = mode === 'external'
         ? String(form.get('sender_address') || '').trim()
-        : address || await connect();
+        : await connect();
       if (!/^G[A-Z2-7]{55}$/.test(wallet)) {
         throw new Error('Enter your testnet wallet public G-address. Never enter a secret key.');
       }
@@ -339,21 +356,27 @@ export default function StellarDonation({
       {!intent && (
         <>
           <div className="stellar-wallet-choice" role="group" aria-label="Choose your wallet">
-            <button type="button" aria-pressed={mode === 'freighter'} onClick={() => { setMode('freighter'); setError(''); }}>Freighter · in this browser</button>
+            <button type="button" aria-pressed={mode === 'freighter'} onClick={() => { setMode('freighter'); setError(''); }}>Varial · in this browser</button>
             <button type="button" aria-pressed={mode === 'external'} onClick={() => { setMode('external'); setError(''); }}>Another testnet wallet</button>
           </div>
           <p className="stellar-mode-help">{mode === 'freighter'
-            ? 'We will open Freighter to approve the exact payment. No copying needed.'
+            ? 'Connect Varial first. It will open again for you to approve the exact payment. No copying needed.'
             : 'Use a wallet that can send testnet XLM with a text memo. We will show exactly what to copy.'}</p>
         </>
       )}
+      {!intent && mode === 'freighter' && <div className="stellar-connect-step">
+        {address ? <p className="stellar-connected"><span>Varial connected · Stellar Testnet</span><code>{address}</code></p>
+          : <button className="stellar-primary" type="button" disabled={busy} onClick={() => void connectVarial()}>{busy ? 'Opening Varial…' : 'Connect Varial wallet'}</button>}
+        {address && <button type="button" disabled={busy} onClick={() => void connectVarial()}>Refresh or switch wallet</button>}
+      </div>}
       {intent && mode === 'freighter' && !hash && !confirmed && (
         <div className="stellar-pending">
-          <h4>Ready in Freighter</h4>
+          <h4>Ready in Varial</h4>
           <p>{Date.parse(intent.expires_at) <= Date.now() ? 'This checkout expired. If you did not pay, prepare a new one.' : 'Approve the payment in your wallet. If you closed its prompt, you can reopen the same checkout safely.'}</p>
           {Date.parse(intent.expires_at) > Date.now()
-            ? <button className="stellar-primary" type="button" disabled={busy} onClick={() => void resumeFreighter()}>{busy ? 'Opening wallet…' : 'Open Freighter again'}</button>
+            ? <button className="stellar-primary" type="button" disabled={busy} onClick={() => void resumeFreighter()}>{busy ? 'Opening wallet…' : 'Open Varial again'}</button>
             : <button type="button" onClick={startOver}>Start a new checkout</button>}
+          {!hash && <button type="button" disabled={busy} onClick={abandonUnsentCheckout}>I did not pay · use a different wallet</button>}
         </div>
       )}
       {!confirmed && !intent && (
@@ -367,8 +390,8 @@ export default function StellarDonation({
           <details className="stellar-hash-fallback"><summary>Add a name shown to the school (optional)</summary>
             <label>Name shown to school<input name="donor_display_name" maxLength={100} placeholder="Leave blank to donate anonymously" /></label>
           </details>
-          <button className="stellar-primary" disabled={busy || remaining <= 0}>
-            {busy ? 'Preparing your donation…' : mode === 'external' ? 'Continue to payment details' : 'Review payment in Freighter'}
+          <button className="stellar-primary" disabled={busy || remaining <= 0 || (mode === 'freighter' && !address)}>
+            {busy ? 'Preparing your donation…' : mode === 'external' ? 'Continue to payment details' : 'Review payment in Varial'}
           </button>
           <p className="stellar-form-help">Need test XLM? <a href="https://lab.stellar.org/account/fund" target="_blank" rel="noopener noreferrer">Fund your testnet wallet</a>. Never use real funds.</p>
         </form>
@@ -377,6 +400,7 @@ export default function StellarDonation({
         <div className="stellar-manual">
           <div className="stellar-payment-heading"><div><span>Payment ready</span><h4>Send exactly {intent.amount_xlm} test XLM</h4></div><small>Expires {new Date(intent.expires_at).toLocaleString()}</small></div>
           <p>In the wallet for <strong>{intent.sender_address.slice(0, 6)}…{intent.sender_address.slice(-6)}</strong>, choose Stellar Testnet and send one native XLM payment. Copy both fields below into your wallet.</p>
+          <button type="button" disabled={busy} onClick={abandonUnsentCheckout}>That is not my wallet · start again</button>
           {Date.parse(intent.expires_at) <= Date.now() && (
             <div className="stellar-pending" role="status">
               <p>This checkout has expired. If you have not paid, start a new one. If you paid before expiry, check that payment below. Do not pay twice.</p>
@@ -422,7 +446,7 @@ export default function StellarDonation({
       {confirmed && intent && <div className="stellar-success" role="status"><strong>Donation verified</strong><p>The school receipt was issued and the campaign progress was updated.</p>{receiptNo && <span>Receipt {receiptNo}</span>}<span>Tracking reference {intent.public_reference}</span>{hash && <a href={`https://stellar.expert/explorer/testnet/tx/${hash}`} target="_blank" rel="noopener noreferrer">View testnet payment</a>}</div>}
       {error && (!intent || mode !== 'external' || !!hash) && <p role="alert" className="support-inline-error">{error}</p>}
       <p className="stellar-key-note">Testnet demonstration only · No real money. Your wallet signs the payment; HarambeeOne never asks for your secret key.</p>
-      {!intent && mode === 'freighter' && <a className="stellar-help" href="https://freighter.app/" target="_blank" rel="noopener noreferrer">New to Stellar? Get Freighter</a>}
+      {!intent && mode === 'freighter' && <a className="stellar-help" href="https://varialwallet.com/" target="_blank" rel="noopener noreferrer">New to Stellar? Get Varial</a>}
     </section>
   );
 }

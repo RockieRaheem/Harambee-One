@@ -42,7 +42,7 @@ cash value; the UGX equivalent is a fixed demonstration quote, not FX.
 ## Wallets and school setup
 
 1. Make two separate wallets/accounts on **Stellar Testnet**: one donor and
-   one school. Freighter is supported for browser signing. The donor can also
+   one school. Varial (formerly Freighter) is supported for browser signing. The donor can also
    use any wallet that actually supports Stellar Testnet native XLM payments
    with a text memo. Verify testnet support before choosing a wallet; do not
    assume a wallet's mainnet support implies testnet support. Keep secret
@@ -65,8 +65,10 @@ cash value; the UGX equivalent is a fixed demonstration quote, not FX.
 1. Open the public campaign page and record its verified amount and remaining
    target before donating. Use the Stellar testnet panel, not the manual
    payment form.
-2. For Freighter, switch the extension to **Testnet**, select **Freighter · in this browser**, enter a small
-   whole-UGX amount below the remaining target, select **Review payment in Freighter**, and approve the exact XLM
+2. For Varial, switch the extension to **Testnet**, select **Varial · in this browser**,
+   click **Connect Varial wallet** and approve the site's request. Confirm your
+   public address is shown as connected. Enter a small whole-UGX amount below
+   the remaining target, select **Review payment in Varial**, and approve the exact XLM
    payment to the displayed school address. The app includes its anonymous
    checkout memo. Do not hand-enter another payment.
 3. For another testnet-capable wallet, select **Another testnet wallet**, enter
@@ -81,7 +83,7 @@ cash value; the UGX equivalent is a fixed demonstration quote, not FX.
 4. If the payment has not appeared on Testnet yet, wait and select
    **Check my payment** again; do not pay twice. If broadcast or confirmation
    times out after a transaction ID is found, use **Retry verification**. The
-   Freighter path re-broadcasts the same signed envelope; the external-wallet
+   Varial path re-broadcasts the same signed envelope; the external-wallet
    path rechecks the same transaction hash. **Try automatic lookup or correct
    the ID** returns an external-wallet donor to lookup without creating another
    checkout. None of these steps creates a new payment. Check the testnet

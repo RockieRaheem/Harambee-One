@@ -306,6 +306,27 @@
   cursor: wait;
 }
 
+.stellar-connect-step {
+  display: grid;
+  gap: 8px;
+}
+
+.stellar-connect-step .stellar-connected {
+  margin: 0;
+}
+
+.stellar-connect-step > button:not(.stellar-primary),
+.stellar-pending > button:not(.stellar-primary),
+.stellar-manual > button {
+  width: fit-content;
+  max-width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #cdddcf;
+  background: #f0f6f0;
+  color: #204d35;
+  font-weight: 700;
+}
+
 .stellar-manual {
   display: grid;
   gap: 12px;

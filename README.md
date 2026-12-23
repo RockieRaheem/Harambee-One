@@ -44,6 +44,9 @@ redeployed; verify the deployed build separately before demonstrating it.
 - The donor checkout now keeps amount, payment, automatic verification, and
   receipt in one step-by-step panel. Manual hash entry and older-reference
   tracking remain optional recovery paths, not required donation steps.
+- Browser signing now uses the Varial SDK. Donors explicitly connect the
+  extension, see their public Testnet address, and approve the payment there;
+  the extension popup and ledger result still require an interactive test.
 - On 2026-12-20, the retired checkout was removed from active API, web,
   configuration, and dependencies. All 150 backend tests, Ruff, web ESLint,
   TypeScript validation, and the optimized web build passed locally.
@@ -80,7 +83,7 @@ The active product serves the school bursar and the minimum learner, guardian, a
 - Guardian invitations, scoped consent, learner-assent handling, and consent withdrawal.
 - Optional privacy-minimized Gemma review with mandatory human publication approval.
 - Public campaign discovery, pledge tracking, verified settlement posting, and redacted outcomes.
-- Optional Stellar testnet checkout: Freighter can sign directly, or a wallet supporting testnet native XLM and text memos can send the exact payment. The donor can ask the app to find the matching transaction instead of copying a hash; the server independently verifies proof before posting the school receipt, learner credit, and campaign progress.
+- Optional Stellar testnet checkout: Varial (formerly Freighter) connects in the browser and signs directly, or a wallet supporting testnet native XLM and text memos can send the exact payment. The donor can ask the app to find the matching transaction instead of copying a hash; the server independently verifies proof before posting the school receipt, learner credit, and campaign progress.
 
 ### Deferred
 
@@ -136,7 +139,7 @@ the feature against any hosted school database.
 
 The school owner registers a dedicated Stellar testnet G-address under Support
 payment destinations and separately confirms that the institution controls it.
-With `STELLAR_TESTNET_ENABLED=true`, a donor can connect Freighter on testnet
+With `STELLAR_TESTNET_ENABLED=true`, a donor can connect Varial on testnet
 or use another wallet that supports Stellar Testnet native-XLM payments with
 a text memo. The server issues a 30-minute checkout with an exact XLM amount
 and anonymous memo. An external-wallet donor sends that exact payment, then

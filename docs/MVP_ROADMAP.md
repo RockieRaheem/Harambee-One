@@ -523,6 +523,15 @@ its errors no longer appear as checkout failures. Web ESLint, TypeScript,
 and the optimized 55-route build pass. An interactive donor-wallet payment
 and school-ledger check are still outstanding.
 
+2026-12-23: Updated browser signing to the official Varial 7.0.0 SDK and
+added an explicit connect/approve step that displays the donor's public
+address and checks Testnet before checkout. Signing rechecks the selected
+account and network, and an unused checkout can be abandoned with a warning
+if it was prepared for the wrong wallet. Web ESLint, TypeScript and the
+optimized 55-route build pass. The user's installed extension cannot be
+controlled from this workspace; an interactive Chrome popup, test payment,
+receipt and school-ledger acceptance remain outstanding.
+
 2026-12-20: The user retired the Solana integration. Active checkout,
 confirmation API, wallet UI, program source and related dependencies were
 removed. A read-only database audit found no created intents or pending
