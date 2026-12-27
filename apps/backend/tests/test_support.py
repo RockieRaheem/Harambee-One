@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from PIL import Image
 from security_helpers import privileged_user
@@ -1397,6 +1398,7 @@ def test_stellar_testnet_payment_posts_once_after_exact_chain_proof(
     support_workspace, monkeypatch
 ) -> None:
     engine, _user_id, ids, client = support_workspace
+    monkeypatch.setattr(support, "require_active_stellar_account", lambda _address: None)
     monkeypatch.setattr(
         support,
         "get_settings",
@@ -1429,6 +1431,23 @@ def test_stellar_testnet_payment_posts_once_after_exact_chain_proof(
         json={"action": "verify"},
     )
     assert verified.status_code == 200, verified.text
+    def inactive_wallet(_address: str) -> None:
+        raise HTTPException(status_code=409, detail="School testnet wallet is not active")
+
+    monkeypatch.setattr(support, "require_active_stellar_account", inactive_wallet)
+    blocked = client.post(
+        f"/api/v1/support/public/campaigns/{code}/stellar-intents",
+        json={
+            "payment_destination_id": destination_id,
+            "sender_address": sender,
+            "idempotency_key": "stellar-inactive-0001",
+            "amount": "75000",
+        },
+    )
+    assert blocked.status_code == 409
+    with Session(engine) as session:
+        assert session.scalar(select(func.count(StellarDonationIntent.id))) == 0
+    monkeypatch.setattr(support, "require_active_stellar_account", lambda _address: None)
     checkout = client.post(
         f"/api/v1/support/public/campaigns/{code}/stellar-intents",
         json={

@@ -47,6 +47,11 @@ redeployed; verify the deployed build separately before demonstrating it.
 - Browser signing now uses the Varial SDK. Donors explicitly connect the
   extension, see their public Testnet address, and approve the payment there;
   the extension popup and ledger result still require an interactive test.
+- On 2026-12-27, checkout was hardened to refuse an inactive school Testnet
+  account before signing and to report failed on-chain transactions without
+  posting school credit. All 167 backend tests, Ruff, web ESLint, and the
+  optimized 55-route build pass locally; a
+  successful browser-wallet payment remains to be demonstrated.
 - On 2026-12-20, the retired checkout was removed from active API, web,
   configuration, and dependencies. All 150 backend tests, Ruff, web ESLint,
   TypeScript validation, and the optimized web build passed locally.
@@ -138,7 +143,9 @@ Follow [the controlled demo checklist](docs/STELLAR_DEMO.md) before enabling
 the feature against any hosted school database.
 
 The school owner registers a dedicated Stellar testnet G-address under Support
-payment destinations and separately confirms that the institution controls it.
+payment destinations, confirms that the institution controls it, and activates
+the account on Testnet before donors can prepare a checkout. An unfunded or
+nonexistent Testnet school account is rejected before wallet signing.
 With `STELLAR_TESTNET_ENABLED=true`, a donor can connect Varial on testnet
 or use another wallet that supports Stellar Testnet native-XLM payments with
 a text memo. The server issues a 30-minute checkout with an exact XLM amount

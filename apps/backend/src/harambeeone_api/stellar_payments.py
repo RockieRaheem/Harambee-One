@@ -64,6 +64,26 @@ def _get_json(path: str) -> dict:
     return data
 
 
+def require_active_stellar_account(address: str) -> None:
+    """Do not offer a checkout to a school account absent from testnet."""
+    if _get_json("/").get("network_passphrase") != TESTNET_PASSPHRASE:
+        raise HTTPException(status_code=503, detail="Stellar endpoint is not testnet")
+    try:
+        account = _get_json(f"/accounts/{address}")
+    except HTTPException as error:
+        if error.status_code == 409:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "The school's Stellar Testnet wallet is not active. "
+                    "Ask the school to fund and verify its own wallet before donating."
+                ),
+            ) from error
+        raise
+    if account.get("account_id") != address:
+        raise HTTPException(status_code=503, detail="School testnet wallet could not be verified")
+
+
 def verify_stellar_payment(
     *,
     transaction_hash: str,
@@ -80,6 +100,14 @@ def verify_stellar_payment(
         raise HTTPException(status_code=503, detail="Stellar endpoint is not testnet")
     digest = transaction_hash.lower()
     tx = _get_json(f"/transactions/{digest}")
+    if tx.get("successful") is False:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "This transaction failed on Stellar Testnet; no XLM was transferred "
+                "and no school credit was posted. Do not retry this transaction hash."
+            ),
+        )
     operations = _get_json(f"/transactions/{digest}/operations?limit=2")
     embedded = operations.get("_embedded")
     records = embedded.get("records") if isinstance(embedded, dict) else None

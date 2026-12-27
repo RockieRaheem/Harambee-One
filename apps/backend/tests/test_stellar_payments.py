@@ -124,6 +124,53 @@ def test_stellar_proof_rejects_malformed_operations(
     assert error.value.status_code == 422
 
 
+def test_inactive_school_account_blocks_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
+    def response(path: str) -> dict:
+        if path == "/":
+            return {"network_passphrase": stellar_payments.TESTNET_PASSPHRASE}
+        raise HTTPException(status_code=409, detail="Transaction is not yet confirmed on testnet")
+
+    monkeypatch.setattr(stellar_payments, "_get_json", response)
+    with pytest.raises(HTTPException) as error:
+        stellar_payments.require_active_stellar_account(RECIPIENT)
+    assert error.value.status_code == 409
+    assert "wallet is not active" in error.value.detail
+
+
+def test_active_school_account_allows_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
+    def response(path: str) -> dict:
+        if path == "/":
+            return {"network_passphrase": stellar_payments.TESTNET_PASSPHRASE}
+        assert path == f"/accounts/{RECIPIENT}"
+        return {"account_id": RECIPIENT}
+
+    monkeypatch.setattr(stellar_payments, "_get_json", response)
+    stellar_payments.require_active_stellar_account(RECIPIENT)
+
+
+def test_failed_chain_transaction_never_posts_credit(monkeypatch: pytest.MonkeyPatch) -> None:
+    root, tx, _operations = _proof_data()
+    tx["successful"] = False
+
+    def response(path: str) -> dict:
+        return root if path == "/" else tx
+
+    monkeypatch.setattr(stellar_payments, "_get_json", response)
+    now = datetime.now(UTC)
+    with pytest.raises(HTTPException) as error:
+        stellar_payments.verify_stellar_payment(
+            transaction_hash=DIGEST,
+            sender=SENDER,
+            recipient=RECIPIENT,
+            stroops=1_000_000,
+            memo=MEMO,
+            created_after=now - timedelta(minutes=1),
+            expires_at=now + timedelta(minutes=30),
+        )
+    assert error.value.status_code == 422
+    assert "failed on Stellar Testnet" in error.value.detail
+
+
 def test_stellar_address_checksum_is_required() -> None:
     assert stellar_payments.valid_account(SENDER)
     assert not stellar_payments.valid_account(SENDER[:-1] + "A")

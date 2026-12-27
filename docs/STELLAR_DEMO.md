@@ -50,7 +50,11 @@ cash value; the UGX equivalent is a fixed demonstration quote, not FX.
 2. Fund the donor and school public G-addresses with Stellar's
    [official testnet Friendbot](https://friendbot.stellar.org/). The
    [Stellar Lab funding page](https://lab.stellar.org/account/fund) is
-   another route. Check both accounts on Horizon before continuing.
+   another route. Check both accounts on Horizon before continuing. A
+   G-address is not an active Testnet destination until the school account
+   exists on Testnet. The school must control the wallet before funding it;
+   never send funds to an address whose ownership is uncertain. Checkout
+   now refuses an inactive school account before asking the donor to sign.
 3. Sign into the demo school as its owner with recent MFA. Under Support
    payment destinations, add the school's **testnet** public G-address,
    set the account name to the exact school name, then verify the destination.
@@ -88,6 +92,12 @@ cash value; the UGX equivalent is a fixed demonstration quote, not FX.
    the ID** returns an external-wallet donor to lookup without creating another
    checkout. None of these steps creates a new payment. Check the testnet
    explorer before starting over.
+   If the explorer marks the transaction as failed, no donation was made:
+   do not retry that transaction hash. Ask the school to activate and verify
+   its own Testnet wallet, then prepare a new checkout. The Varial extension
+   owns its import popup; HarambeeOne cannot change its layout. If fields are
+   clipped, try the extension in a full browser window at default zoom and
+   report the popup issue to Varial.
 5. After confirmation, the campaign's verified total and progress bar must
    rise by exactly the entered UGX-equivalent amount; pending no longer
    includes it. Tracking the contribution must show the official receipt.

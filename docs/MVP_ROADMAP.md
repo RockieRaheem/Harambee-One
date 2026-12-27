@@ -532,6 +532,17 @@ optimized 55-route build pass. The user's installed extension cannot be
 controlled from this workspace; an interactive Chrome popup, test payment,
 receipt and school-ledger acceptance remain outstanding.
 
+2026-12-27: Investigated the donor-reported transaction on Stellar Testnet.
+Horizon shows it failed with `paymentNoDestination`; the published school
+G-address did not resolve to an active Testnet account, so no XLM transferred.
+Checkout now verifies the school account exists on the configured Testnet
+before creating an intent, and proof verification reports a failed transaction
+explicitly without posting any school credit. The donor panel separates a
+failed payment from a pending receipt and offers a fresh checkout only after
+the school wallet is active. All 167 backend tests (one opt-in test skipped),
+Ruff, web ESLint, and the optimized 55-route build pass locally; a successful
+interactive donor-wallet and school-ledger journey remains outstanding.
+
 2026-12-20: The user retired the Solana integration. Active checkout,
 confirmation API, wallet UI, program source and related dependencies were
 removed. A read-only database audit found no created intents or pending

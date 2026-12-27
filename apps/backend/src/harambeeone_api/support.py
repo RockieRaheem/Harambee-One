@@ -77,6 +77,7 @@ from harambeeone_api.schemas import (
 from harambeeone_api.stellar_payments import (
     STROOPS_PER_XLM,
     StellarProof,
+    require_active_stellar_account,
     valid_account,
     verify_stellar_payment,
 )
@@ -1752,6 +1753,7 @@ def create_public_stellar_intent(
     )
     if destination is None or not valid_account(destination.account_reference):
         raise HTTPException(status_code=422, detail="Choose a verified school Stellar wallet")
+    require_active_stellar_account(destination.account_reference)
     _refresh_case_target(session, support_case, "system:stellar-checkout")
     if support_case.status != "published":
         session.commit()

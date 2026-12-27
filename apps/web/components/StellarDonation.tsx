@@ -430,17 +430,22 @@ export default function StellarDonation({
       )}
       {intent && hash && !confirmed && (
         <div className="stellar-pending" role="status">
-          <h4>Transaction found · verification pending</h4>
-          <p>We have a transaction ID but have not yet confirmed the school credit. Check the same transaction again; do not send another payment.</p>
+          <h4>{error.includes('failed on Stellar Testnet') ? 'Payment failed on Testnet' : 'Transaction found · verification pending'}</h4>
+          <p>{error.includes('failed on Stellar Testnet')
+            ? 'No XLM reached the school and no donation was recorded. The school must activate its Testnet wallet before you prepare another checkout.'
+            : 'We have a transaction ID but have not yet confirmed the school credit. Check the same transaction again; do not send another payment.'}</p>
           <a
             href={`https://stellar.expert/explorer/testnet/tx/${hash}`}
             target="_blank"
             rel="noopener noreferrer"
           >Check testnet transaction</a>
-          <button type="button" disabled={busy} onClick={() => { void retry(); }}>
-            {busy ? 'Checking…' : 'Retry verification'}
-          </button>
-          {mode === 'external' && <button type="button" disabled={busy} onClick={correctExternalHash}>Try automatic lookup or correct the ID</button>}
+          {error.includes('failed on Stellar Testnet')
+            ? <button type="button" onClick={startOver}>Start a new checkout after the school wallet is active</button>
+            : <><button type="button" disabled={busy} onClick={() => { void retry(); }}>
+                {busy ? 'Checking…' : 'Retry verification'}
+              </button>
+              {mode === 'external' && <button type="button" disabled={busy} onClick={correctExternalHash}>Try automatic lookup or correct the ID</button>}
+              </>}
         </div>
       )}
       {confirmed && intent && <div className="stellar-success" role="status"><strong>Donation verified</strong><p>The school receipt was issued and the campaign progress was updated.</p>{receiptNo && <span>Receipt {receiptNo}</span>}<span>Tracking reference {intent.public_reference}</span>{hash && <a href={`https://stellar.expert/explorer/testnet/tx/${hash}`} target="_blank" rel="noopener noreferrer">View testnet payment</a>}</div>}
