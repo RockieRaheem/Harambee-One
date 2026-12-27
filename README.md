@@ -121,6 +121,12 @@ Create institution
   -> Close the period and carry balances forward
 ```
 
+The payment desk uses the same cross-term balance as the learner statement.
+If an earlier balance has not yet been carried into the selected term, the desk
+shows the full amount but pauses new receipts for that learner and directs staff
+to Academic periods. The bursar completes the controlled carry-forward before
+allocating a payment; this keeps the receipt and term ledger in agreement.
+
 ### Harambee Support workflow
 
 ```text

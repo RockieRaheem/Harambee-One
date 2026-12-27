@@ -111,27 +111,31 @@ def summarize_ledger_entries(
 
 
 def load_learner_financial_totals(
-    session: Session, *, period: AcademicPeriod
+    session: Session, *, period: AcademicPeriod, student_id: uuid.UUID | None = None
 ) -> dict[uuid.UUID, FinancialTotals]:
+    prior_query = (
+        select(LedgerEntry.student_id, func.coalesce(func.sum(LedgerEntry.amount), 0))
+        .join(AcademicPeriod, AcademicPeriod.id == LedgerEntry.period_id)
+        .join(AcademicYear, AcademicYear.id == AcademicPeriod.academic_year_id)
+        .where(
+            LedgerEntry.school_id == period.school_id,
+            AcademicPeriod.school_id == period.school_id,
+            (AcademicYear.year < period.academic_year.year)
+            | (
+                (AcademicYear.year == period.academic_year.year)
+                & (AcademicPeriod.sequence < period.sequence)
+            ),
+        )
+    )
+    if student_id is not None:
+        prior_query = prior_query.where(LedgerEntry.student_id == student_id)
     prior_by_student = dict(
         session.execute(
-            select(LedgerEntry.student_id, func.coalesce(func.sum(LedgerEntry.amount), 0))
-            .join(AcademicPeriod, AcademicPeriod.id == LedgerEntry.period_id)
-            .join(AcademicYear, AcademicYear.id == AcademicPeriod.academic_year_id)
-            .where(
-                LedgerEntry.school_id == period.school_id,
-                AcademicPeriod.school_id == period.school_id,
-                (AcademicYear.year < period.academic_year.year)
-                | (
-                    (AcademicYear.year == period.academic_year.year)
-                    & (AcademicPeriod.sequence < period.sequence)
-                ),
-            )
-            .group_by(LedgerEntry.student_id)
+            prior_query.group_by(LedgerEntry.student_id)
         ).all()
     )
     current_groups: dict[uuid.UUID, list[tuple[str, bool, Decimal]]] = defaultdict(list)
-    for student_id, entry_type, payment_linked, amount in session.execute(
+    current_query = (
         select(
             LedgerEntry.student_id,
             LedgerEntry.entry_type,
@@ -142,13 +146,18 @@ def load_learner_financial_totals(
             LedgerEntry.school_id == period.school_id,
             LedgerEntry.period_id == period.id,
         )
+    )
+    if student_id is not None:
+        current_query = current_query.where(LedgerEntry.student_id == student_id)
+    for row_student_id, entry_type, payment_linked, amount in session.execute(
+        current_query
         .group_by(
             LedgerEntry.student_id,
             LedgerEntry.entry_type,
             LedgerEntry.payment_id.is_not(None),
         )
     ):
-        current_groups[student_id].append((entry_type, payment_linked, amount))
+        current_groups[row_student_id].append((entry_type, payment_linked, amount))
 
     student_ids = set(prior_by_student) | set(current_groups)
     return {
@@ -178,4 +187,6 @@ def load_school_financial_totals(session: Session, *, period: AcademicPeriod) ->
 def load_student_financial_totals(
     session: Session, *, period: AcademicPeriod, student_id: uuid.UUID
 ) -> FinancialTotals:
-    return load_learner_financial_totals(session, period=period).get(student_id, FinancialTotals())
+    return load_learner_financial_totals(
+        session, period=period, student_id=student_id
+    ).get(student_id, FinancialTotals())

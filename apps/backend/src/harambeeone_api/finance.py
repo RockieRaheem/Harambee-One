@@ -17,7 +17,10 @@ from harambeeone_api.auth import (
     require_privileged_session,
 )
 from harambeeone_api.database import get_session
-from harambeeone_api.financial_reporting import load_student_financial_totals
+from harambeeone_api.financial_reporting import (
+    load_learner_financial_totals,
+    load_student_financial_totals,
+)
 from harambeeone_api.models import (
     AcademicClass,
     AcademicPeriod,
@@ -1146,13 +1149,23 @@ def _learner_obligations(
             PaymentAllocation.allocation_type == "unallocated",
         )
     ) or Decimal("0")
-    account_balance = session.scalar(
+    period_balance = session.scalar(
         select(func.coalesce(func.sum(LedgerEntry.amount), 0)).where(
             LedgerEntry.school_id == school_id,
             LedgerEntry.period_id == period_id,
             LedgerEntry.student_id == student_id,
         )
     ) or Decimal("0")
+    period = session.scalar(
+        select(AcademicPeriod).where(
+            AcademicPeriod.id == period_id, AcademicPeriod.school_id == school_id
+        )
+    )
+    if period is None:
+        raise HTTPException(status_code=404, detail="Academic period not found")
+    account_balance = load_student_financial_totals(
+        session, period=period, student_id=student_id
+    ).closing_balance
     return {
         "student_id": student.id,
         "fees": {
@@ -1166,6 +1179,7 @@ def _learner_obligations(
         "account_balance": max(account_balance, Decimal("0")),
         "account_credit": max(-account_balance, Decimal("0")),
         "unallocated_credit": max(unallocated, Decimal("0")),
+        "balance_carry_required": account_balance != period_balance,
     }
 
 
@@ -1178,7 +1192,7 @@ def search_payment_learners(
     context: SchoolContext = Depends(require_permission("payments:read")),
 ):
     context.assert_school(school_id)
-    resolve_period(session, school_id=school_id, period_id=period_id)
+    period = resolve_period(session, school_id=school_id, period_id=period_id)
     term = q.strip()
     live_balance = (
         select(func.coalesce(func.sum(LedgerEntry.amount), 0))
@@ -1225,6 +1239,7 @@ def search_payment_learners(
     rows = session.execute(
         query.distinct().order_by(live_balance.desc(), Student.admission_no).limit(50)
     ).all()
+    totals = load_learner_financial_totals(session, period=period)
     return [
         {
             "id": student.id,
@@ -1232,7 +1247,9 @@ def search_payment_learners(
             "full_name": f"{person.first_name} {person.last_name}",
             "class_name": academic_class.name,
             "stream_name": stream.name if stream else None,
-            "account_balance": max(account_balance or Decimal("0"), Decimal("0")),
+            "account_balance": totals[student.id].outstanding
+            if student.id in totals
+            else Decimal("0"),
         }
         for student, person, academic_class, stream, account_balance in rows
     ]
@@ -1440,6 +1457,14 @@ def _resolved_allocations(
         period_id=period_id,
         student_id=student.id,
     )
+    if obligations["balance_carry_required"]:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Carry forward this learner's prior balance before recording a payment "
+                "in this term"
+            ),
+        )
     requested = list(payload.allocations)
     if not requested and payload.requirement_assignment_id:
         from harambeeone_api.schemas import PaymentAllocationCreate

@@ -451,6 +451,28 @@ Only after the bursar completion gate:
 
 ## Production-readiness programme
 
+### User-prioritized bursar journey reliability pass
+
+Status: **IN PROGRESS**
+
+The user reprioritized ordinary bursar journeys on 2026-12-27. Work through
+these coherent, separately verified slices: (1) cross-term payment-desk balance
+agreement and safe carry-forward gating; (2) guided, auditable same-section
+class movement; (3) published requirements on controlled rollover and section
+transfer; (4) discoverable inactive accounts with outstanding balances;
+(5) truthful dashboard and scalable receipt registers; (6) isolated browser
+journey acceptance. No slice is evidence of real-data pilot or mainnet readiness.
+
+Slice 1: **COMPLETE LOCALLY**. Payment search and obligations use the canonical
+cross-term balance. If a prior balance has not been carried into the current
+term, payment posting rejects it before creating a receipt and the desk links
+staff to the controlled Academic periods workflow. A regression proves the
+balance agrees before and after carry-forward and that a blocked payment leaves
+no payment row. Targeted single-learner totals now filter their database
+queries to that learner. Ruff, 168 backend tests (one opt-in skip), web ESLint,
+and the optimized 55-route production build passed on 2026-12-27. No shared
+or hosted school database was mutated for this verification. Slice 2 is next.
+
 ### Priority override - Stellar testnet campaign donations
 
 Status: **IN PROGRESS**

@@ -295,6 +295,79 @@ def test_search_channels_split_payment_and_retry_are_consistent(payment_workspac
     assert Decimal(str(dashboard.json()["metrics"]["collected"])) == Decimal("250000")
 
 
+def test_payment_desk_requires_prior_balance_carry_before_collection(payment_workspace) -> None:
+    engine, ids, client = payment_workspace
+    with Session(engine) as session:
+        prior_year = AcademicYear(
+            school_id=ids["school"],
+            name="2026 Academic Year",
+            year=2026,
+            start_date=date(2026, 1, 1),
+            end_date=date(2026, 12, 31),
+            status="closed",
+        )
+        session.add(prior_year)
+        session.flush()
+        prior_period = AcademicPeriod(
+            academic_year_id=prior_year.id,
+            school_id=ids["school"],
+            name="Term 3",
+            sequence=3,
+            opening_date=date(2026, 9, 1),
+            due_date=date(2026, 10, 1),
+            closing_date=date(2026, 12, 1),
+            status="closed",
+        )
+        session.add(prior_period)
+        session.flush()
+        session.add(
+            LedgerEntry(
+                school_id=ids["school"],
+                period_id=prior_period.id,
+                student_id=ids["learner"],
+                entry_type="fee_charge",
+                amount=Decimal("50000"),
+                reference="PRIOR-2026-T3",
+            )
+        )
+        session.commit()
+
+    params = {"school_id": str(ids["school"]), "period_id": str(ids["period"])}
+    search = client.get("/api/v1/payment-desk/learners", params={**params, "q": "PAY-001"})
+    assert search.status_code == 200, search.text
+    assert Decimal(search.json()[0]["account_balance"]) == Decimal("450000")
+    obligation_url = f"/api/v1/payment-desk/learners/{ids['learner']}/obligations"
+    before = client.get(obligation_url, params=params)
+    assert before.status_code == 200, before.text
+    assert Decimal(before.json()["account_balance"]) == Decimal("450000")
+    assert before.json()["balance_carry_required"] is True
+
+    payment = payment_payload(ids)
+    rejected = client.post("/api/v1/payments", json=payment)
+    assert rejected.status_code == 409, rejected.text
+    assert "Carry forward" in rejected.json()["detail"]
+    with Session(engine) as session:
+        assert session.scalar(select(func.count(Payment.id))) == 0
+        session.add(
+            LedgerEntry(
+                school_id=ids["school"],
+                period_id=ids["period"],
+                student_id=ids["learner"],
+                entry_type="carried_balance",
+                amount=Decimal("50000"),
+                reference="CARRY-2026-T3",
+            )
+        )
+        session.commit()
+
+    after = client.get(obligation_url, params=params)
+    assert after.status_code == 200, after.text
+    assert Decimal(after.json()["account_balance"]) == Decimal("450000")
+    assert after.json()["balance_carry_required"] is False
+    posted = client.post("/api/v1/payments", json=payment)
+    assert posted.status_code == 201, posted.text
+
+
 def test_correction_is_linked_idempotent_and_restores_balances(payment_workspace) -> None:
     engine, ids, client = payment_workspace
     original = client.post("/api/v1/payments", json=payment_payload(ids)).json()
