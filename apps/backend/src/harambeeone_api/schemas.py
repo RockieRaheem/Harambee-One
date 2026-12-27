@@ -145,6 +145,10 @@ class StudentTransfer(BaseModel):
     period_id: uuid.UUID | None = None
     academic_year: int = Field(ge=2000, le=2100)
     term: int = Field(ge=1, le=3)
+    reason: str | None = Field(default=None, max_length=500)
+    review_token: str | None = Field(default=None, min_length=64, max_length=64)
+    review_confirmed: bool = False
+    request_key: str | None = Field(default=None, min_length=8, max_length=80)
 
 
 class LearnerTransferCreate(BaseModel):
@@ -998,9 +1002,7 @@ class SupportConsentCreate(BaseModel):
     )
     evidence_base64: str | None = Field(default=None, max_length=4_000_000)
     evidence_note: str | None = Field(default=None, max_length=500)
-    campaign_photo_mime_type: str | None = Field(
-        default=None, pattern="^image/(jpeg|png|webp)$"
-    )
+    campaign_photo_mime_type: str | None = Field(default=None, pattern="^image/(jpeg|png|webp)$")
     campaign_photo_base64: str | None = Field(default=None, max_length=3_000_000)
     campaign_photo_alt_text: str | None = Field(default=None, max_length=160)
 

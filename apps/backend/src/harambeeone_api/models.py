@@ -345,6 +345,42 @@ class Enrollment(Base):
     stream: Mapped[Stream | None] = orm_relationship()
 
 
+class LearnerPlacementChange(Base):
+    """Immutable evidence for a reviewed move within one academic period."""
+
+    __tablename__ = "learner_placement_changes"
+    __table_args__ = (
+        UniqueConstraint("school_id", "request_key", name="uq_placement_change_request"),
+        Index("ix_placement_change_school_student_time", "school_id", "student_id", "created_at"),
+        CheckConstraint(
+            "source_class_id <> target_class_id OR "
+            "source_stream_id IS DISTINCT FROM target_stream_id",
+            name="ck_placement_change_is_movement",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id", ondelete="RESTRICT"))
+    student_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("students.id", ondelete="RESTRICT"))
+    period_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("academic_periods.id", ondelete="RESTRICT")
+    )
+    request_key: Mapped[str] = mapped_column(String(80))
+    source_class_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("academic_classes.id"))
+    source_stream_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("streams.id"))
+    target_class_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("academic_classes.id"))
+    target_stream_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("streams.id"))
+    source_label: Mapped[str] = mapped_column(String(180))
+    target_label: Mapped[str] = mapped_column(String(180))
+    period_label: Mapped[str] = mapped_column(String(120))
+    reason: Mapped[str] = mapped_column(String(500))
+    balance_at_move: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    fee_status: Mapped[str] = mapped_column(String(32))
+    requirement_status: Mapped[str] = mapped_column(String(32))
+    actor: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class GuardianLink(Base):
     __tablename__ = "guardian_links"
     __table_args__ = (UniqueConstraint("student_id", "person_id"),)

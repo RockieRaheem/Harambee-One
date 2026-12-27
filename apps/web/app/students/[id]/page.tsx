@@ -30,6 +30,17 @@ type SensitiveAccessEvent = {
   occurred_at: string;
 };
 
+type PlacementChange = {
+  id: string;
+  source_label: string;
+  target_label: string;
+  period_label: string;
+  reason: string;
+  balance_at_move: string;
+  actor: string;
+  created_at: string;
+};
+
 export default async function StudentProfilePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const response = await authorizedBackendFetch(`/api/v1/students/${id}`).catch(() => null);
@@ -57,6 +68,18 @@ export default async function StudentProfilePage({ params }: { params: Promise<{
       This view is limited to the minimum learner and financial details required for your role. Restricted identity, safeguarding and guardian-contact fields are not sent to your browser.
     </div>}
     <LearnerAccount studentId={id} />
+    {profile.access.can_manage_learner && (profile.placement_changes ?? []).length > 0 && <section className="panel">
+      <SectionHeader title="Placement history" subtitle="Reviewed class and stream changes. Charges and payments remain on the learner account after a move." />
+      <div className="attention-list">
+        {(profile.placement_changes as PlacementChange[]).map(change => <div className="attention-item" key={change.id}>
+          <div className="attention-icon blue"><ShieldCheck size={15} /></div>
+          <div>
+            <strong>{change.source_label} to {change.target_label}</strong>
+            <small>{change.period_label} · Account balance at move: UGX {Number(change.balance_at_move).toLocaleString('en-UG')}<br />Reason: {change.reason}<br />{new Date(change.created_at).toLocaleString('en-UG')} · {change.actor} · New-class billing requires a separate review</small>
+          </div>
+        </div>)}
+      </div>
+    </section>}
     {profile.access.can_manage_learner && <LearnerLegalHolds studentId={id} />}
     {profile.access.can_manage_learner && <LearnerRetentionReview studentId={id} admissionNo={profile.admission_no} anonymizedAt={profile.anonymized_at} />}
     <section className="panel guardian-register">

@@ -75,7 +75,7 @@ The active product serves the school bursar and the minimum learner, guardian, a
 - Tenant-scoped owner, bursar, cashier, and auditor permissions.
 - Institution onboarding, Ugandan school structures, classes, and optional streams.
 - Academic years and terms with draft, open, closing, closed, and controlled-reopen states.
-- Learner registration, guardian records, import, placement, status changes, and transfers.
+- Learner registration, guardian records, import, placement, status changes, and transfers. Same-term class and stream moves require an impact review and reason, preserve posted charges, and retain movement history.
 - Flexible fee plans by class, stream, boarding status, or selected learners.
 - Fixed-amount and percentage installments.
 - Monetary, physical, mandatory, optional, and candidate-specific requirements.
@@ -126,6 +126,16 @@ If an earlier balance has not yet been carried into the selected term, the desk
 shows the full amount but pauses new receipts for that learner and directs staff
 to Academic periods. The bursar completes the controlled carry-forward before
 allocating a payment; this keeps the receipt and term ledger in agreement.
+
+For a same-term class or stream change, open the learner profile and select
+**Move learner**. Choose the destination, review the existing balance and
+posted fees and requirements, enter the approved reason, and confirm. The move
+does not erase old charges or automatically add new-class charges. The bursar
+reviews any needed fee or requirement difference separately; the learner
+profile records the original and new placement, reason, account balance, and
+actor. First-time placement still assigns an already published whole-class
+fee and applicable published requirements once. Deploy the latest database
+migration before using the reviewed movement flow on a hosted school.
 
 ### Harambee Support workflow
 

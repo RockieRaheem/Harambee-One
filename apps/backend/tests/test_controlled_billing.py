@@ -20,9 +20,11 @@ from harambeeone_api.models import (
     FeeCategory,
     FeeStructure,
     LearnerIdentity,
+    LearnerPlacementChange,
     LedgerEntry,
     Person,
     Requirement,
+    RequirementClass,
     School,
     SchoolMembership,
     SchoolOrganization,
@@ -126,6 +128,19 @@ def billing_workspace():
                 )
             )
             learners.append(learner.id)
+        unplaced_person = Person(first_name="Unplaced", last_name="Learner")
+        session.add(unplaced_person)
+        session.flush()
+        unplaced_learner = Student(
+            school_id=school.id,
+            person_id=unplaced_person.id,
+            admission_no="BILL-004",
+            gender="female",
+            boarding_status="day",
+        )
+        session.add(unplaced_learner)
+        session.flush()
+        learners.append(unplaced_learner.id)
         session.add(SchoolMembership(school_id=school.id, auth_user_id=user_id, role="owner"))
         session.commit()
         ids = {
@@ -199,6 +214,60 @@ def create_plan(
     )
     assert response.status_code == 201, response.text
     return response.json()["id"]
+
+
+def test_placement_move_rejects_stale_review_without_changing_ledger(billing_workspace) -> None:
+    engine, _user_id, ids, client = billing_workspace
+    student_id = ids["learners"][0]
+    preview_url = f"/api/v1/students/{student_id}/movement-preview"
+    preview = client.get(f"{preview_url}?period_id={ids['period']}&class_id={ids['secondary']}")
+    assert preview.status_code == 200, preview.text
+    no_change = client.get(
+        f"{preview_url}?period_id={ids['period']}&class_id={ids['primary']}&stream_id={ids['east']}"
+    )
+    assert no_change.status_code == 409
+
+    with Session(engine) as session:
+        enrollment = session.scalar(
+            select(Enrollment).where(
+                Enrollment.student_id == student_id,
+                Enrollment.period_id == ids["period"],
+            )
+        )
+        assert enrollment is not None
+        enrollment.stream_id = None
+        session.commit()
+
+    response = client.post(
+        f"/api/v1/students/{student_id}/transfer",
+        json={
+            "period_id": str(ids["period"]),
+            "class_id": str(ids["secondary"]),
+            "academic_year": 2027,
+            "term": 1,
+            "reason": "Bursar approved placement after review",
+            "request_key": "stale-reviewed-placement-001",
+            "review_token": preview.json()["review_token"],
+            "review_confirmed": True,
+        },
+    )
+    assert response.status_code == 409
+    with Session(engine) as session:
+        enrollment = session.scalar(
+            select(Enrollment).where(
+                Enrollment.student_id == student_id,
+                Enrollment.period_id == ids["period"],
+            )
+        )
+        assert enrollment.class_id == ids["primary"]
+        assert (
+            session.scalar(
+                select(func.count(LearnerPlacementChange.id)).where(
+                    LearnerPlacementChange.student_id == student_id
+                )
+            )
+            == 0
+        )
 
 
 def test_empty_class_with_only_draft_billing_can_be_deleted(billing_workspace) -> None:
@@ -494,7 +563,7 @@ def test_duplicate_learner_number_returns_conflict(billing_workspace) -> None:
         "That learner identification number is already registered at this school"
     )
     with Session(engine) as session:
-        assert session.scalar(select(func.count(Student.id))) == 4
+        assert session.scalar(select(func.count(Student.id))) == 5
         assert session.scalar(select(func.count(LearnerIdentity.id))) == 1
 
 
@@ -572,9 +641,7 @@ def test_published_requirement_is_reported_and_posted_for_new_learner(
             select(StudentRequirement).where(StudentRequirement.student_id == student_id)
         )
         assert assignment is not None
-        entry = session.scalar(
-            select(LedgerEntry).where(LedgerEntry.student_id == student_id)
-        )
+        entry = session.scalar(select(LedgerEntry).where(LedgerEntry.student_id == student_id))
         assert entry is not None
         assert entry.entry_type == "requirement_charge"
         assert entry.amount == Decimal("15000.00")
@@ -631,7 +698,7 @@ def test_published_general_fee_follows_new_placement_and_scholarship_is_bounded(
     assert published.status_code == 201, published.text
 
     placement = client.post(
-        f"/api/v1/students/{ids['learners'][2]}/transfer",
+        f"/api/v1/students/{ids['learners'][3]}/transfer",
         json={
             "period_id": str(ids["period"]),
             "class_id": str(ids["primary"]),
@@ -708,18 +775,84 @@ def test_published_general_fee_follows_new_placement_and_scholarship_is_bounded(
         secondary_plan = session.get(FeeStructure, uuid.UUID(secondary_plan_id))
         assert secondary_plan is not None
         secondary_plan.status = "published"
+        old_requirement = Requirement(
+            school_id=ids["school"],
+            period_id=ids["period"],
+            name="Existing ream",
+            code="REAM-OLD",
+            requirement_type="item",
+            academic_year=2027,
+            term=1,
+            amount=Decimal("15000"),
+            status="published",
+        )
+        new_requirement = Requirement(
+            school_id=ids["school"],
+            period_id=ids["period"],
+            name="New class uniform",
+            code="UNIFORM-NEW",
+            requirement_type="item",
+            academic_year=2027,
+            term=1,
+            amount=Decimal("35000"),
+            status="published",
+        )
+        session.add_all([old_requirement, new_requirement])
+        session.flush()
+        session.add_all(
+            [
+                RequirementClass(requirement_id=new_requirement.id, class_id=ids["secondary"]),
+                StudentRequirement(
+                    requirement_id=old_requirement.id,
+                    student_id=student_id,
+                    expected_amount=Decimal("15000"),
+                    expected_quantity=Decimal("1"),
+                ),
+            ]
+        )
         session.commit()
+    move_url = f"/api/v1/students/{student_id}/transfer"
+    preview_url = f"/api/v1/students/{student_id}/movement-preview"
+    preview_query = f"period_id={ids['period']}&class_id={ids['secondary']}"
+    before_move = client.get(f"{preview_url}?{preview_query}")
+    assert before_move.status_code == 200, before_move.text
+    assert before_move.json()["posted_fee_total"] == "100000.00"
+    assert before_move.json()["posted_requirement_total"] == "15000.00"
+    move_payload = {
+        "period_id": str(ids["period"]),
+        "class_id": str(ids["secondary"]),
+        "academic_year": 2027,
+        "term": 1,
+        "reason": "Bursar approved transfer to secondary class",
+        "request_key": "reviewed-secondary-move-001",
+    }
+    rejected = client.post(move_url, json=move_payload)
+    assert rejected.status_code == 422
     movement = client.post(
-        f"/api/v1/students/{student_id}/transfer",
+        move_url,
         json={
-            "period_id": str(ids["period"]),
-            "class_id": str(ids["secondary"]),
-            "academic_year": 2027,
-            "term": 1,
+            **move_payload,
+            "review_token": before_move.json()["review_token"],
+            "review_confirmed": True,
         },
     )
     assert movement.status_code == 200, movement.text
     assert movement.json()["fee_assignment"]["status"] == "review_required"
+    assert movement.json()["requirement_assignment"]["status"] == "review_required"
+    retry = client.post(
+        move_url,
+        json={
+            **move_payload,
+            "review_token": before_move.json()["review_token"],
+            "review_confirmed": True,
+        },
+    )
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["movement_id"] == movement.json()["movement_id"]
+    profile = client.get(f"/api/v1/students/{student_id}")
+    assert profile.status_code == 200, profile.text
+    assert profile.json()["placement_changes"][0]["source_label"] == "Primary Seven / East"
+    assert profile.json()["placement_changes"][0]["target_label"] == "Senior Four"
     movement_preview = client.get(f"/api/v1/billing/preview?{query}").json()
     moved_exclusion = next(
         item for item in movement_preview["exclusions"] if item["student_id"] == str(student_id)
@@ -732,6 +865,22 @@ def test_published_general_fee_follows_new_placement_and_scholarship_is_bounded(
             )
         )
         assert assignment_count == 1
+        assert (
+            session.scalar(
+                select(func.count(StudentRequirement.id)).where(
+                    StudentRequirement.student_id == student_id
+                )
+            )
+            == 1
+        )
+        assert (
+            session.scalar(
+                select(func.count(LearnerPlacementChange.id)).where(
+                    LearnerPlacementChange.student_id == student_id
+                )
+            )
+            == 1
+        )
 
     scholarship = client.post(
         "/api/v1/billing/adjustments",

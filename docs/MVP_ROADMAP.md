@@ -471,7 +471,23 @@ balance agrees before and after carry-forward and that a blocked payment leaves
 no payment row. Targeted single-learner totals now filter their database
 queries to that learner. Ruff, 168 backend tests (one opt-in skip), web ESLint,
 and the optimized 55-route production build passed on 2026-12-27. No shared
-or hosted school database was mutated for this verification. Slice 2 is next.
+or hosted school database was mutated for this verification.
+
+Slice 2: **COMPLETE LOCALLY**. Existing same-term class or stream moves now
+require a current account-and-placement preview, an explicit confirmation,
+an approved reason, and a recent privileged session. The server rejects stale
+previews and no-op moves, validates class and stream scope, makes retries
+idempotent, and writes immutable movement evidence with source, destination,
+period, actor, reason, and balance. Existing fees, requirements, payments,
+and ledger history stay intact; any new-class billing is a separate bursar
+review. First-time placement retains automatic published billing. The learner
+profile exposes the movement history only to owner/bursar roles. Focused tests
+cover preservation, confirmation, stale review, and retry. Ruff, 169 backend
+tests (one opt-in skip), web ESLint, and the optimized 55-route production
+build passed on 2026-12-27. Alembic has a single new head
+`e4b1c9d7f205`; the migration has **not** been applied to a hosted school
+database. Slice 3, published requirements during controlled rollover and
+section transfer, is next.
 
 ### Priority override - Stellar testnet campaign donations
 

@@ -57,3 +57,20 @@ html{scroll-behavior:auto}.table-wrap,.flow-line,.page-actions,.primary-nav,.mod
 .fee-plan-modal .modal-form{overflow-y:scroll;scrollbar-gutter:stable both-edges}.fee-plan-modal .form-error{display:grid;gap:4px;position:sticky;top:0;z-index:4}.fee-plan-modal .form-error strong,.fee-plan-modal .form-error span{display:block}.fee-plan-modal .form-error span{font-weight:500;line-height:1.45;text-transform:none;letter-spacing:0}.fee-plan-modal input[type=number]:invalid,.fee-plan-modal input[type=date]:invalid{border-color:#c84a3f;background:#fff8f7}
 
 /* Resilient modal content */.modal>header>div,.modal-form,.modal-form .form-grid>*,.modal section,.modal article,.modal article>div{min-width:0}.modal h2,.modal header p,.modal label,.modal strong,.modal small,.modal .form-error{overflow-wrap:anywhere;word-break:normal}.modal input,.modal select,.modal textarea{min-width:0;max-width:100%}.modal-form>footer{flex-wrap:wrap}.modal .btn{max-width:100%;white-space:normal}
+
+/* Reviewed learner movement */
+.placement-move-modal{width:min(620px,100%);max-height:min(92vh,900px);display:flex;flex-direction:column;overflow:hidden;border-radius:12px;box-shadow:0 24px 80px rgba(7,27,54,.22)}
+.placement-move-modal>.modal-form{overflow-y:auto;scrollbar-gutter:stable;min-height:0}
+.placement-move-modal .muted{font-size:12px;line-height:1.5;color:var(--muted)}
+.movement-review{margin:18px 0;padding:18px;border:1px solid #cbd9f3;border-radius:10px;background:#f7faff}
+.movement-review h3{margin:0 0 10px;color:var(--navy);font-family:var(--serif);font-size:18px}
+.movement-review p{margin:9px 0;color:#425269;font-size:12px;line-height:1.5}
+.movement-review-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:15px 0}
+.movement-review-grid>div{min-width:0;padding:11px;border:1px solid #dae4f5;border-radius:7px;background:#fff}
+.movement-review-grid span,.movement-review-grid strong{display:block;overflow-wrap:anywhere}
+.movement-review-grid span{font-size:10px;color:var(--muted)}
+.movement-review-grid strong{margin-top:5px;font-size:13px;color:var(--navy)}
+.movement-review>label:not(.check-row){display:block;margin-top:16px;font-size:11px;font-weight:700;color:var(--navy)}
+.movement-review .check-row{display:flex;gap:9px;align-items:flex-start;margin-top:14px;font-size:11px;line-height:1.45;color:var(--ink)}
+.movement-review .check-row input{flex:none;width:16px;height:16px;margin:1px 0 0}
+@media(max-width:540px){.movement-review-grid{grid-template-columns:1fr}.placement-move-modal{max-height:96vh}.placement-move-modal .modal-form footer .btn{flex:1}}

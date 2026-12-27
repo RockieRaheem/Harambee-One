@@ -1,3 +1,4 @@
+import hashlib
 import json
 import uuid
 from datetime import UTC, date, datetime
@@ -27,8 +28,10 @@ from harambeeone_api.billing import (
     assign_published_requirements,
 )
 from harambeeone_api.database import get_session
+from harambeeone_api.financial_reporting import load_student_financial_totals
 from harambeeone_api.models import (
     AcademicClass,
+    AcademicPeriod,
     AuditEvent,
     Enrollment,
     FeeStructure,
@@ -37,6 +40,7 @@ from harambeeone_api.models import (
     GuardianInvitation,
     GuardianLink,
     LearnerIdentity,
+    LearnerPlacementChange,
     LearnerProfileCorrection,
     LedgerEntry,
     Payment,
@@ -51,6 +55,8 @@ from harambeeone_api.models import (
     SensitiveDataAccessEvent,
     Stream,
     Student,
+    StudentFeeAssignment,
+    StudentRequirement,
 )
 from harambeeone_api.periods import resolve_period
 from harambeeone_api.schemas import (
@@ -756,6 +762,7 @@ def get_student_profile(
             "guardian_access_status",
             "financial_summary",
             "payment_history",
+            "placement_change_history",
         ]
         if full_identity_access
         else [
@@ -862,6 +869,36 @@ def get_student_profile(
                 .limit(20)
             ).all()
         ]
+    placement_changes = (
+        [
+            {
+                "id": change.id,
+                "source_label": change.source_label,
+                "target_label": change.target_label,
+                "period_label": change.period_label,
+                "reason": change.reason,
+                "balance_at_move": change.balance_at_move,
+                "fee_status": change.fee_status,
+                "requirement_status": change.requirement_status,
+                "actor": change.actor,
+                "created_at": change.created_at,
+            }
+            for change in session.scalars(
+                select(LearnerPlacementChange)
+                .where(
+                    LearnerPlacementChange.school_id == context.school_id,
+                    LearnerPlacementChange.student_id == student.id,
+                )
+                .order_by(
+                    LearnerPlacementChange.created_at.desc(),
+                    LearnerPlacementChange.id.desc(),
+                )
+                .limit(30)
+            ).all()
+        ]
+        if full_identity_access
+        else []
+    )
     response = {
         "id": student.id,
         "school_id": student.school_id,
@@ -918,6 +955,7 @@ def get_student_profile(
             ],
         },
         "sensitive_access_events": access_events,
+        "placement_changes": placement_changes,
     }
     session.commit()
     return response
@@ -1146,6 +1184,154 @@ def update_student_profile(
     }
 
 
+def _validated_placement_target(
+    session: Session, *, student: Student, class_id: uuid.UUID, stream_id: uuid.UUID | None
+) -> tuple[AcademicClass, Stream | None]:
+    academic_class = session.scalar(
+        select(AcademicClass).where(
+            AcademicClass.id == class_id, AcademicClass.school_id == student.school_id
+        )
+    )
+    if academic_class is None:
+        raise HTTPException(status_code=422, detail="Class does not belong to the learner's school")
+    school = session.scalar(
+        select(School)
+        .where(School.id == student.school_id)
+        .options(selectinload(School.programmes))
+    )
+    if school is None:
+        raise HTTPException(status_code=404, detail="School not found")
+    _assert_class_level(school, academic_class.level)
+    stream = session.get(Stream, stream_id) if stream_id else None
+    if stream_id and (stream is None or stream.class_id != class_id):
+        raise HTTPException(status_code=422, detail="Stream does not belong to the selected class")
+    return academic_class, stream
+
+
+def _placement_label(academic_class: AcademicClass, stream: Stream | None) -> str:
+    return f"{academic_class.name} / {stream.name}" if stream else academic_class.name
+
+
+def _movement_preview(
+    session: Session,
+    *,
+    student: Student,
+    period: AcademicPeriod,
+    enrollment: Enrollment,
+    target_class: AcademicClass,
+    target_stream: Stream | None,
+) -> dict:
+    if enrollment.class_id == target_class.id and enrollment.stream_id == (
+        target_stream.id if target_stream else None
+    ):
+        raise HTTPException(status_code=409, detail="Choose a different class or stream")
+    source_class = session.get(AcademicClass, enrollment.class_id)
+    source_stream = session.get(Stream, enrollment.stream_id) if enrollment.stream_id else None
+    if source_class is None:
+        raise HTTPException(status_code=409, detail="Current placement class is unavailable")
+    fee_rows = session.execute(
+        select(StudentFeeAssignment.id, StudentFeeAssignment.amount)
+        .join(FeeStructure, FeeStructure.id == StudentFeeAssignment.fee_structure_id)
+        .where(
+            StudentFeeAssignment.student_id == student.id,
+            FeeStructure.school_id == student.school_id,
+            FeeStructure.period_id == period.id,
+        )
+        .order_by(StudentFeeAssignment.id)
+    ).all()
+    requirement_rows = session.execute(
+        select(StudentRequirement.id, StudentRequirement.expected_amount)
+        .join(Requirement, Requirement.id == StudentRequirement.requirement_id)
+        .where(
+            StudentRequirement.student_id == student.id,
+            Requirement.school_id == student.school_id,
+            Requirement.period_id == period.id,
+        )
+        .order_by(StudentRequirement.id)
+    ).all()
+    balance = load_student_financial_totals(
+        session, period=period, student_id=student.id
+    ).closing_balance
+    evidence = {
+        "school_id": str(student.school_id),
+        "student_id": str(student.id),
+        "period_id": str(period.id),
+        "enrollment_id": str(enrollment.id),
+        "source_class_id": str(enrollment.class_id),
+        "source_stream_id": str(enrollment.stream_id) if enrollment.stream_id else None,
+        "target_class_id": str(target_class.id),
+        "target_stream_id": str(target_stream.id) if target_stream else None,
+        "fee_assignments": [(str(row.id), str(row.amount)) for row in fee_rows],
+        "requirement_assignments": [
+            (str(row.id), str(row.expected_amount)) for row in requirement_rows
+        ],
+        "balance": str(balance),
+    }
+    return {
+        "source_label": _placement_label(source_class, source_stream),
+        "target_label": _placement_label(target_class, target_stream),
+        "period_label": f"{period.academic_year.name} · {period.name}",
+        "account_balance": balance,
+        "posted_fee_total": sum((row.amount for row in fee_rows), Decimal("0")),
+        "posted_requirement_total": sum(
+            (row.expected_amount for row in requirement_rows), Decimal("0")
+        ),
+        "fee_count": len(fee_rows),
+        "requirement_count": len(requirement_rows),
+        "billing_message": (
+            "Existing fees and requirements remain on this learner's account. "
+            "No new-class charge is posted by this move. Review any difference in Fees "
+            "and Requirements after saving the placement."
+        ),
+        "review_token": hashlib.sha256(
+            json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest(),
+    }
+
+
+@router.get("/students/{student_id}/movement-preview")
+def preview_student_movement(
+    student_id: uuid.UUID,
+    period_id: uuid.UUID,
+    class_id: uuid.UUID,
+    stream_id: uuid.UUID | None = None,
+    session: Session = Depends(get_session),
+    context: SchoolContext = Depends(require_permission("students:read")),
+) -> dict:
+    student = session.scalar(
+        select(Student).where(Student.id == student_id, Student.school_id == context.school_id)
+    )
+    if student is None:
+        raise HTTPException(status_code=404, detail="Learner not found")
+    if student.anonymized_at is not None:
+        raise HTTPException(status_code=409, detail="An anonymised learner cannot be moved")
+    if student.status != "active":
+        raise HTTPException(status_code=409, detail="Only an active learner can be moved")
+    period = resolve_period(
+        session, school_id=context.school_id, period_id=period_id, writable=True
+    )
+    target_class, target_stream = _validated_placement_target(
+        session, student=student, class_id=class_id, stream_id=stream_id
+    )
+    enrollment = session.scalar(
+        select(Enrollment).where(
+            Enrollment.student_id == student_id, Enrollment.period_id == period.id
+        )
+    )
+    if enrollment is None:
+        raise HTTPException(
+            status_code=409, detail="This learner has no placement in the selected term"
+        )
+    return _movement_preview(
+        session,
+        student=student,
+        period=period,
+        enrollment=enrollment,
+        target_class=target_class,
+        target_stream=target_stream,
+    )
+
+
 @router.post("/students/{student_id}/transfer")
 def transfer_student(
     student_id: uuid.UUID,
@@ -1160,6 +1346,42 @@ def transfer_student(
         raise HTTPException(status_code=404, detail="Learner not found")
     if student.anonymized_at is not None:
         raise HTTPException(status_code=409, detail="An anonymised learner cannot be moved")
+    if payload.request_key:
+        previous = session.scalar(
+            select(LearnerPlacementChange).where(
+                LearnerPlacementChange.school_id == context.school_id,
+                LearnerPlacementChange.request_key == payload.request_key,
+            )
+        )
+        if previous is not None:
+            if (
+                previous.student_id != student_id
+                or previous.period_id != payload.period_id
+                or previous.target_class_id != payload.class_id
+                or previous.target_stream_id != payload.stream_id
+                or previous.reason != (payload.reason or "").strip()
+            ):
+                raise HTTPException(
+                    status_code=409, detail="Movement key was used for a different change"
+                )
+            previous_period = session.get(AcademicPeriod, previous.period_id)
+            return {
+                "student_id": student.id,
+                "class_name": session.get(AcademicClass, previous.target_class_id).name,
+                "stream_name": (
+                    session.get(Stream, previous.target_stream_id).name
+                    if previous.target_stream_id
+                    else None
+                ),
+                "period_id": previous.period_id,
+                "academic_year": previous_period.academic_year.year,
+                "term": previous_period.sequence,
+                "movement_id": previous.id,
+                "fee_assignment": {"status": previous.fee_status},
+                "requirement_assignment": {"status": previous.requirement_status},
+            }
+    if student.status != "active":
+        raise HTTPException(status_code=409, detail="Only an active learner can be placed")
     period = resolve_period(
         session,
         school_id=context.school_id,
@@ -1168,26 +1390,86 @@ def transfer_student(
         term=payload.term,
         writable=True,
     )
-    academic_class = session.get(AcademicClass, payload.class_id)
-    if academic_class is None or academic_class.school_id != student.school_id:
-        raise HTTPException(status_code=422, detail="Class does not belong to the learner's school")
-    school = session.scalar(
-        select(School)
-        .where(School.id == student.school_id)
-        .options(selectinload(School.programmes))
+    academic_class, stream = _validated_placement_target(
+        session, student=student, class_id=payload.class_id, stream_id=payload.stream_id
     )
-    if school is None:
-        raise HTTPException(status_code=404, detail="School not found")
-    _assert_class_level(school, academic_class.level)
-    stream = session.get(Stream, payload.stream_id) if payload.stream_id else None
-    if stream is not None and stream.class_id != payload.class_id:
-        raise HTTPException(status_code=422, detail="Stream does not belong to the selected class")
     enrollment = session.scalar(
-        select(Enrollment).where(
+        select(Enrollment)
+        .where(
             Enrollment.student_id == student_id,
             Enrollment.period_id == period.id,
         )
+        .with_for_update()
     )
+    if enrollment is not None:
+        require_privileged_session(context)
+        if not payload.reason or len(payload.reason.strip()) < 10:
+            raise HTTPException(status_code=422, detail="Explain the class or stream change")
+        if not payload.review_confirmed or not payload.review_token or not payload.request_key:
+            raise HTTPException(
+                status_code=422, detail="Review and confirm the movement impact first"
+            )
+        preview = _movement_preview(
+            session,
+            student=student,
+            period=period,
+            enrollment=enrollment,
+            target_class=academic_class,
+            target_stream=stream,
+        )
+        if preview["review_token"] != payload.review_token:
+            raise HTTPException(
+                status_code=409,
+                detail="The placement or account changed. Review the movement again before saving",
+            )
+        change = LearnerPlacementChange(
+            school_id=context.school_id,
+            student_id=student.id,
+            period_id=period.id,
+            request_key=payload.request_key,
+            source_class_id=enrollment.class_id,
+            source_stream_id=enrollment.stream_id,
+            target_class_id=academic_class.id,
+            target_stream_id=stream.id if stream else None,
+            source_label=preview["source_label"],
+            target_label=preview["target_label"],
+            period_label=preview["period_label"],
+            reason=payload.reason.strip(),
+            balance_at_move=preview["account_balance"],
+            fee_status="review_required",
+            requirement_status="review_required",
+            actor=context.actor,
+        )
+        enrollment.class_id = academic_class.id
+        enrollment.stream_id = stream.id if stream else None
+        try:
+            session.add(change)
+            session.flush()
+            session.add(
+                AuditEvent(
+                    school_id=context.school_id,
+                    entity_type="student_enrollment",
+                    entity_id=student.id,
+                    action="moved",
+                    actor=context.actor,
+                    summary=f"Reviewed learner placement change {change.id}",
+                )
+            )
+            session.commit()
+        except IntegrityError as error:
+            session.rollback()
+            raise HTTPException(status_code=409, detail="Movement was already recorded") from error
+        return {
+            "student_id": student.id,
+            "class_name": academic_class.name,
+            "stream_name": stream.name if stream else None,
+            "period_id": period.id,
+            "academic_year": period.academic_year.year,
+            "term": period.sequence,
+            "movement_id": change.id,
+            "fee_assignment": {"status": "review_required"},
+            "requirement_assignment": {"status": "review_required"},
+        }
     if enrollment is None:
         enrollment = Enrollment(
             student_id=student_id,
@@ -1198,9 +1480,6 @@ def transfer_student(
             stream_id=payload.stream_id,
         )
         session.add(enrollment)
-    else:
-        enrollment.class_id = payload.class_id
-        enrollment.stream_id = payload.stream_id
     session.add(
         AuditEvent(
             school_id=context.school_id,
