@@ -120,6 +120,7 @@ def load_learner_financial_totals(
         .where(
             LedgerEntry.school_id == period.school_id,
             AcademicPeriod.school_id == period.school_id,
+            LedgerEntry.entry_type.notin_(("carried_balance", "carry_correction")),
             (AcademicYear.year < period.academic_year.year)
             | (
                 (AcademicYear.year == period.academic_year.year)
@@ -129,29 +130,21 @@ def load_learner_financial_totals(
     )
     if student_id is not None:
         prior_query = prior_query.where(LedgerEntry.student_id == student_id)
-    prior_by_student = dict(
-        session.execute(
-            prior_query.group_by(LedgerEntry.student_id)
-        ).all()
-    )
+    prior_by_student = dict(session.execute(prior_query.group_by(LedgerEntry.student_id)).all())
     current_groups: dict[uuid.UUID, list[tuple[str, bool, Decimal]]] = defaultdict(list)
-    current_query = (
-        select(
-            LedgerEntry.student_id,
-            LedgerEntry.entry_type,
-            LedgerEntry.payment_id.is_not(None),
-            func.coalesce(func.sum(LedgerEntry.amount), 0),
-        )
-        .where(
-            LedgerEntry.school_id == period.school_id,
-            LedgerEntry.period_id == period.id,
-        )
+    current_query = select(
+        LedgerEntry.student_id,
+        LedgerEntry.entry_type,
+        LedgerEntry.payment_id.is_not(None),
+        func.coalesce(func.sum(LedgerEntry.amount), 0),
+    ).where(
+        LedgerEntry.school_id == period.school_id,
+        LedgerEntry.period_id == period.id,
     )
     if student_id is not None:
         current_query = current_query.where(LedgerEntry.student_id == student_id)
     for row_student_id, entry_type, payment_linked, amount in session.execute(
-        current_query
-        .group_by(
+        current_query.group_by(
             LedgerEntry.student_id,
             LedgerEntry.entry_type,
             LedgerEntry.payment_id.is_not(None),
@@ -187,6 +180,6 @@ def load_school_financial_totals(session: Session, *, period: AcademicPeriod) ->
 def load_student_financial_totals(
     session: Session, *, period: AcademicPeriod, student_id: uuid.UUID
 ) -> FinancialTotals:
-    return load_learner_financial_totals(
-        session, period=period, student_id=student_id
-    ).get(student_id, FinancialTotals())
+    return load_learner_financial_totals(session, period=period, student_id=student_id).get(
+        student_id, FinancialTotals()
+    )

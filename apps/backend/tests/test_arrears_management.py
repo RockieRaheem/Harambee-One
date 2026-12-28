@@ -249,6 +249,141 @@ def test_aging_reasons_and_operational_filters(arrears_workspace) -> None:
     assert client.get("/api/v1/arrears", params=params).json()["items"] == []
 
 
+def test_transferred_account_with_carried_debt_remains_collectible(
+    arrears_workspace,
+) -> None:
+    engine, ids, client = arrears_workspace
+    with Session(engine) as session:
+        source = session.get(AcademicPeriod, ids["period"])
+        source.status = "closed"
+        destination = AcademicPeriod(
+            academic_year_id=source.academic_year_id,
+            school_id=ids["school"],
+            name="Term 4",
+            sequence=4,
+            opening_date=date(2026, 12, 16),
+            due_date=date(2026, 12, 20),
+            closing_date=date(2026, 12, 31),
+            status="open",
+        )
+        session.add(destination)
+        student = session.get(Student, ids["student"])
+        student.status = "transferred"
+        session.commit()
+        destination_id = destination.id
+    params = {"school_id": str(ids["school"]), "period_id": str(destination_id)}
+    former = client.get("/api/v1/students", params={**params, "account_view": "inactive_owing"})
+    assert former.status_code == 200, former.text
+    assert former.json()["total"] == 1
+    assert former.json()["items"][0]["placement_is_historical"] is True
+    assert former.json()["items"][0]["class_name"] == "Primary Seven"
+    assert Decimal(former.json()["items"][0]["account_balance"]) == Decimal("350")
+    found = client.get("/api/v1/payment-desk/learners", params={**params, "q": "ARR-001"})
+    assert found.status_code == 200, found.text
+    assert found.json()[0]["class_name"] == "Primary Seven"
+    assert found.json()[0]["status"] == "transferred"
+    before = client.get(
+        "/api/v1/arrears",
+        params={**params, "as_of": "2026-12-28", "account_status": "former"},
+    )
+    assert before.status_code == 200, before.text
+    assert Decimal(before.json()["total_overdue"]) == Decimal("350")
+    assert before.json()["items"][0]["balance_carry_required"] is True
+    assert before.json()["items"][0]["reasons"][0]["name"] == "Prior school balance"
+    assert (
+        client.get("/api/v1/arrears", params={**params, "account_status": "active"}).json()["items"]
+        == []
+    )
+    blocked = client.post(
+        "/api/v1/payments",
+        json={
+            **params,
+            "student_id": str(ids["student"]),
+            "external_reference": "FORMER-CARRY-001",
+            "channel": "cash",
+            "amount": 350,
+        },
+    )
+    assert blocked.status_code == 409
+    with Session(engine) as session:
+        session.add(
+            LedgerEntry(
+                school_id=ids["school"],
+                period_id=destination_id,
+                student_id=ids["student"],
+                entry_type="carried_balance",
+                amount=Decimal("350"),
+                reference="FORMER-CARRY",
+            )
+        )
+        session.commit()
+    after = client.get(
+        "/api/v1/arrears",
+        params={**params, "as_of": "2026-12-28", "account_status": "former"},
+    )
+    assert after.status_code == 200, after.text
+    assert Decimal(after.json()["total_overdue"]) == Decimal("350")
+    assert after.json()["items"][0]["balance_carry_required"] is False
+    assert Decimal(after.json()["items"][0]["balance"]) == Decimal("350")
+    assert (
+        client.get(
+            "/api/v1/arrears-worklist.csv",
+            params={**params, "account_status": "former"},
+        ).status_code
+        == 200
+    )
+    followup = client.post(
+        "/api/v1/arrears/follow-ups",
+        json={
+            **params,
+            "student_id": str(ids["student"]),
+            "contact_method": "call",
+            "contacted_person": "Sarah Nabirye",
+            "outcome": "contacted",
+            "note": "Agreed to settle the outstanding school balance.",
+            "idempotency_key": "former-followup-0001",
+        },
+    )
+    assert followup.status_code == 201, followup.text
+    payment = {
+        **params,
+        "student_id": str(ids["student"]),
+        "external_reference": "FORMER-CARRY-PAID",
+        "channel": "cash",
+        "amount": 350,
+    }
+    paid = client.post("/api/v1/payments", json=payment)
+    assert paid.status_code == 201, paid.text
+    assert paid.json()["admission_no"] == "ARR-001"
+    replay = client.post("/api/v1/payments", json=payment)
+    assert replay.status_code == 201
+    assert replay.json()["id"] == paid.json()["id"]
+    assert (
+        client.get("/api/v1/students", params={**params, "account_view": "inactive_owing"}).json()[
+            "items"
+        ]
+        == []
+    )
+    assert (
+        client.get("/api/v1/arrears", params={**params, "as_of": "2026-12-28"}).json()["items"]
+        == []
+    )
+    with Session(engine) as session:
+        assert session.scalar(
+            select(LedgerEntry.amount).where(
+                LedgerEntry.period_id == ids["period"],
+                LedgerEntry.entry_type == "fee_charge",
+            )
+        ) == Decimal("400")
+    assert (
+        client.get(
+            "/api/v1/arrears",
+            params={**params, "school_id": str(ids["other"])},
+        ).status_code
+        == 403
+    )
+
+
 def test_followup_promise_retry_history_export_and_security(arrears_workspace) -> None:
     engine, ids, client = arrears_workspace
     payload = {

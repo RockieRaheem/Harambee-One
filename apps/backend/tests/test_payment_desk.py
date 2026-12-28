@@ -220,6 +220,84 @@ def test_payment_desk_reports_matching_draft_fee_without_collecting_it(payment_w
     assert Decimal(body["pending_fee_plans"][0]["amount"]) == Decimal("850000")
 
 
+@pytest.mark.parametrize("inactive_status", ["withdrawn", "completed", "archived"])
+def test_inactive_owing_account_is_discoverable_and_cannot_be_overpaid(
+    payment_workspace,
+    inactive_status: str,
+) -> None:
+    engine, ids, client = payment_workspace
+    with Session(engine) as session:
+        session.get(Student, ids["learner"]).status = inactive_status
+        session.commit()
+    params = {"school_id": str(ids["school"]), "period_id": str(ids["period"])}
+    active = client.get("/api/v1/students", params=params)
+    assert active.status_code == 200
+    assert active.json()["items"] == []
+    owing = client.get("/api/v1/students", params={**params, "account_view": "inactive_owing"})
+    assert owing.status_code == 200, owing.text
+    assert owing.json()["total"] == 1
+    assert owing.json()["items"][0]["status"] == inactive_status
+    assert Decimal(owing.json()["items"][0]["account_balance"]) == Decimal("400000")
+    found = client.get("/api/v1/payment-desk/learners", params={**params, "q": "Sarah"})
+    assert found.status_code == 200, found.text
+    assert found.json()[0]["status"] == inactive_status
+    assert Decimal(found.json()[0]["account_balance"]) == Decimal("400000")
+
+    payment = {
+        **params,
+        "student_id": str(ids["learner"]),
+        "external_reference": "FORMER-001",
+        "channel": "cash",
+        "amount": 400000,
+        "allocations": [
+            {"allocation_type": "fees", "amount": 300000},
+            {
+                "allocation_type": "requirement",
+                "amount": 100000,
+                "requirement_assignment_id": str(ids["assignment"]),
+            },
+        ],
+    }
+    overpaid = client.post("/api/v1/payments", json=payment | {"amount": 400001})
+    assert overpaid.status_code == 422
+    unallocated = client.post(
+        "/api/v1/payments",
+        json=payment
+        | {
+            "amount": 100000,
+            "allocations": [{"allocation_type": "unallocated", "amount": 100000}],
+        },
+    )
+    assert unallocated.status_code == 422
+    with Session(engine) as session:
+        assert session.scalar(select(func.count(Payment.id))) == 0
+    posted = client.post("/api/v1/payments", json=payment)
+    assert posted.status_code == 201, posted.text
+    replay = client.post("/api/v1/payments", json=payment)
+    assert replay.status_code == 201
+    assert replay.json()["id"] == posted.json()["id"]
+    settled = client.get("/api/v1/students", params={**params, "account_view": "inactive_owing"})
+    assert settled.json()["items"] == []
+    assert (
+        client.get("/api/v1/payment-desk/learners", params={**params, "q": "PAY-001"}).json() == []
+    )
+    assert (
+        client.get("/api/v1/arrears", params={**params, "as_of": "2027-03-01"}).json()["items"]
+        == []
+    )
+    assert (
+        client.get(
+            "/api/v1/students",
+            params={
+                **params,
+                "school_id": str(ids["other_school"]),
+                "account_view": "inactive_owing",
+            },
+        ).status_code
+        == 403
+    )
+
+
 def test_search_channels_split_payment_and_retry_are_consistent(payment_workspace) -> None:
     engine, ids, client = payment_workspace
     channels = client.get("/api/v1/payment-channels", params={"school_id": str(ids["school"])})

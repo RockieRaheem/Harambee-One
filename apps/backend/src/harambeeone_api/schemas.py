@@ -68,6 +68,8 @@ class StudentSummary(BaseModel):
     stream_name: str | None
     primary_guardian: str
     guardian_phone: str
+    account_balance: Decimal | None = None
+    placement_is_historical: bool = False
 
 
 class StudentRegistrationResult(StudentSummary):
@@ -802,11 +804,13 @@ class ArrearAccount(BaseModel):
     student_id: uuid.UUID
     admission_no: str
     student_name: str
+    student_status: str = "active"
     class_name: str
     class_id: uuid.UUID | None = None
     stream_name: str | None = None
     stream_id: uuid.UUID | None = None
     boarding_status: str = "day"
+    balance_carry_required: bool = False
     guardian_name: str | None
     guardian_phone: str | None
     billed: Decimal

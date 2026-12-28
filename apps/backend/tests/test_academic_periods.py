@@ -2125,6 +2125,15 @@ def test_selected_period_filters_core_bursar_registers(period_workspace) -> None
             session.add_all(
                 [
                     PaymentAllocation(payment_id=payment.id, student_id=student.id, amount=amount),
+                    LedgerEntry(
+                        school_id=school_id,
+                        period_id=period_id,
+                        student_id=student.id,
+                        entry_type="payment",
+                        amount=-amount,
+                        reference=f"PAYMENT:{payment.id}",
+                        payment_id=payment.id,
+                    ),
                     SettlementAnchor(
                         payment_id=payment.id,
                         commitment_hash=f"{index:064x}",
@@ -2164,4 +2173,76 @@ def test_selected_period_filters_core_bursar_registers(period_workspace) -> None
     first_arrears = client.get(f"/api/v1/arrears?{first_query}&as_of=2027-12-31").json()
     second_arrears = client.get(f"/api/v1/arrears?{second_query}&as_of=2027-12-31").json()
     assert Decimal(str(first_arrears["total_overdue"])) == Decimal("600")
-    assert Decimal(str(second_arrears["total_overdue"])) == Decimal("1300")
+    assert Decimal(str(second_arrears["total_overdue"])) == Decimal("1900")
+
+
+def test_canonical_balance_does_not_count_prior_carries_twice(period_workspace) -> None:
+    engine, _user_id, school_id, _other_id, client = period_workspace
+    first, second = create_year(client, school_id)
+    third = create_single_period_year(client, school_id, 2028)
+    with Session(engine) as session:
+        person = Person(first_name="Carry", last_name="Learner")
+        session.add(person)
+        session.flush()
+        learner = Student(
+            school_id=school_id,
+            person_id=person.id,
+            admission_no="CARRY-THREE-TERMS",
+            gender="female",
+            status="withdrawn",
+        )
+        session.add(learner)
+        session.flush()
+        first_id, second_id, third_id = (
+            uuid.UUID(first["id"]),
+            uuid.UUID(second["id"]),
+            uuid.UUID(third["id"]),
+        )
+        for index, period_id, entry_type, amount in (
+            (1, first_id, "fee_charge", Decimal("1000")),
+            (2, first_id, "payment", Decimal("-400")),
+            (3, second_id, "carried_balance", Decimal("600")),
+            (4, second_id, "fee_charge", Decimal("300")),
+            (5, second_id, "payment", Decimal("-200")),
+        ):
+            session.add(
+                LedgerEntry(
+                    school_id=school_id,
+                    period_id=period_id,
+                    student_id=learner.id,
+                    entry_type=entry_type,
+                    amount=amount,
+                    reference=f"CARRY-THREE-{index}",
+                )
+            )
+        session.commit()
+
+        second_period = session.get(AcademicPeriod, second_id)
+        third_period = session.get(AcademicPeriod, third_id)
+        assert second_period is not None and third_period is not None
+        second_totals = load_learner_financial_totals(
+            session, period=second_period, student_id=learner.id
+        )[learner.id]
+        before_carry = load_learner_financial_totals(
+            session, period=third_period, student_id=learner.id
+        )[learner.id]
+        assert second_totals.closing_balance == Decimal("700")
+        assert before_carry.opening_balance == Decimal("700")
+        assert before_carry.closing_balance == Decimal("700")
+
+        session.add(
+            LedgerEntry(
+                school_id=school_id,
+                period_id=third_id,
+                student_id=learner.id,
+                entry_type="carried_balance",
+                amount=Decimal("700"),
+                reference="CARRY-THREE-6",
+            )
+        )
+        session.flush()
+        after_carry = load_learner_financial_totals(
+            session, period=third_period, student_id=learner.id
+        )[learner.id]
+        assert after_carry.opening_balance == before_carry.opening_balance
+        assert after_carry.closing_balance == before_carry.closing_balance

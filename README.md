@@ -52,6 +52,12 @@ redeployed; verify the deployed build separately before demonstrating it.
   posting school credit. All 167 backend tests, Ruff, web ESLint, and the
   optimized 55-route build pass locally; a
   successful browser-wallet payment remains to be demonstrated.
+- On 2026-12-28, former learner accounts with outstanding balances became
+  discoverable in the bursar register, payment desk, and collections worklist.
+  A three-term ledger regression prevents carried balances from being counted
+  twice. All 179 backend tests passed (one opt-in skip), along with Ruff,
+  web ESLint, the optimized 55-route build, and browser-test discovery.
+  Signed-in browser acceptance and hosted deployment were not performed.
 - On 2026-12-20, the retired checkout was removed from active API, web,
   configuration, and dependencies. All 150 backend tests, Ruff, web ESLint,
   TypeScript validation, and the optimized web build passed locally.
@@ -83,6 +89,7 @@ The active product serves the school bursar and the minimum learner, guardian, a
 - Learner-specific additions, discounts, sponsorship credits, and waivers.
 - Chronological learner statements with running balances and CSV export.
 - Payment recording, allocations, receipt views, arrears, statement reconciliation, and collections reporting.
+- Former learners with unpaid balances remain searchable and collectible without being counted as active enrollment; the desk blocks excess or unallocated credit and requires controlled prior-balance carry-forward.
 - Immutable ledger controls, tenant-aware row-level security, and financial audit events.
 - Anonymous Harambee Support campaigns backed by verified learner obligations.
 - Guardian invitations, scoped consent, learner-assent handling, and consent withdrawal.

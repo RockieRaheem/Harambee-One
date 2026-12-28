@@ -3,6 +3,7 @@ import json
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func, or_, select
@@ -28,7 +29,11 @@ from harambeeone_api.billing import (
     assign_published_requirements,
 )
 from harambeeone_api.database import get_session
-from harambeeone_api.financial_reporting import load_student_financial_totals
+from harambeeone_api.financial_reporting import (
+    load_learner_financial_totals,
+    load_student_financial_totals,
+)
+from harambeeone_api.learner_discovery import last_placements
 from harambeeone_api.models import (
     AcademicClass,
     AcademicPeriod,
@@ -638,11 +643,22 @@ def list_students(
     period_id: uuid.UUID | None = None,
     search: str | None = Query(default=None, max_length=100),
     class_id: uuid.UUID | None = None,
+    account_view: Literal["active", "inactive_owing"] = "active",
     session: Session = Depends(get_session),
     context: SchoolContext = Depends(require_permission("students:read")),
 ) -> StudentList:
     context.assert_school(school_id)
     period = resolve_period(session, school_id=school_id, period_id=period_id)
+    totals = (
+        load_learner_financial_totals(session, period=period)
+        if account_view == "inactive_owing"
+        else {}
+    )
+    inactive_owing_ids = {
+        student_id for student_id, account in totals.items() if account.outstanding > 0
+    }
+    if account_view == "inactive_owing" and not inactive_owing_ids:
+        return StudentList(items=[], total=0)
     guardian_person = aliased(Person)
     statement = (
         select(Student, Person, Enrollment, AcademicClass, Stream, GuardianLink, guardian_person)
@@ -653,15 +669,17 @@ def list_students(
         )
         .outerjoin(AcademicClass, AcademicClass.id == Enrollment.class_id)
         .outerjoin(Stream, Stream.id == Enrollment.stream_id)
-        .join(
+        .outerjoin(
             GuardianLink,
             (GuardianLink.student_id == Student.id) & GuardianLink.is_primary.is_(True),
         )
-        .join(guardian_person, guardian_person.id == GuardianLink.person_id)
-        .where(Student.school_id == school_id, Student.status == "active")
+        .outerjoin(guardian_person, guardian_person.id == GuardianLink.person_id)
+        .where(Student.school_id == school_id, Student.anonymized_at.is_(None))
     )
-    if class_id:
-        statement = statement.where(Enrollment.class_id == class_id)
+    if account_view == "active":
+        statement = statement.where(Student.status == "active")
+    else:
+        statement = statement.where(Student.status != "active", Student.id.in_(inactive_owing_ids))
     if search:
         term = f"%{search.strip()}%"
         statement = statement.where(
@@ -669,25 +687,46 @@ def list_students(
                 Student.admission_no.ilike(term),
                 Person.first_name.ilike(term),
                 Person.last_name.ilike(term),
+                guardian_person.first_name.ilike(term),
+                guardian_person.last_name.ilike(term),
+                guardian_person.phone.ilike(term),
             )
         )
     rows = session.execute(statement.order_by(Person.last_name, Person.first_name)).all()
-    items = [
-        StudentSummary(
-            id=student.id,
-            admission_no=student.admission_no,
-            full_name=" ".join(
-                filter(None, [person.first_name, person.middle_name, person.last_name])
-            ),
-            gender=student.gender,
-            status=student.status,
-            class_name=academic_class.name if academic_class else "Day care / ungraded",
-            stream_name=stream.name if stream else None,
-            primary_guardian=f"{guardian.first_name} {guardian.last_name}",
-            guardian_phone=guardian.phone or "",
+    historical = last_placements(
+        session,
+        school_id=school_id,
+        through_period=period,
+        student_ids={student.id for student, _, enrollment, *_ in rows if enrollment is None},
+    )
+    items = []
+    for student, person, enrollment, academic_class, stream, _link, guardian in rows:
+        last_class_id, last_class, last_stream = historical.get(student.id, (None, None, None))
+        selected_class_id = enrollment.class_id if enrollment else None
+        if class_id and selected_class_id != class_id:
+            if account_view != "inactive_owing" or last_class_id != class_id:
+                continue
+        items.append(
+            StudentSummary(
+                id=student.id,
+                admission_no=student.admission_no,
+                full_name=" ".join(
+                    filter(None, [person.first_name, person.middle_name, person.last_name])
+                ),
+                gender=student.gender,
+                status=student.status,
+                class_name=academic_class.name
+                if academic_class
+                else last_class or "Day care / ungraded",
+                stream_name=stream.name if stream else last_stream,
+                primary_guardian=(
+                    f"{guardian.first_name} {guardian.last_name}" if guardian else "No guardian"
+                ),
+                guardian_phone=guardian.phone or "" if guardian else "",
+                account_balance=totals[student.id].outstanding if student.id in totals else None,
+                placement_is_historical=enrollment is None and last_class is not None,
+            )
         )
-        for student, person, _enrollment, academic_class, stream, _link, guardian in rows
-    ]
     return StudentList(items=items, total=len(items))
 
 

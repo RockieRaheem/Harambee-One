@@ -2,8 +2,9 @@ import csv
 import hashlib
 import io
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import StreamingResponse
@@ -18,13 +19,14 @@ from harambeeone_api.auth import (
 )
 from harambeeone_api.database import get_session
 from harambeeone_api.financial_reporting import (
+    BALANCE_FORWARD_ENTRY_TYPES,
     load_learner_financial_totals,
     load_student_financial_totals,
 )
+from harambeeone_api.learner_discovery import last_placements
 from harambeeone_api.models import (
     AcademicClass,
     AcademicPeriod,
-    AcademicYear,
     ArrearsFollowUp,
     ArrearsPaymentPromise,
     AuditEvent,
@@ -353,14 +355,23 @@ def list_arrears(
     boarding_status: str | None = None,
     fee_category_id: uuid.UUID | None = None,
     severity: str | None = None,
+    account_status: Literal["active", "former"] | None = None,
 ):
     context.assert_school(school_id)
     period = resolve_period(session, school_id=school_id, period_id=period_id)
     cutoff = as_of or date.today()
     accounts: list[ArrearAccount] = []
+    financial_totals = load_learner_financial_totals(session, period=period)
+    owing_ids = {
+        student_id for student_id, totals in financial_totals.items() if totals.outstanding > 0
+    }
     students = session.scalars(
         select(Student)
-        .where(Student.school_id == school_id, Student.status == "active")
+        .where(
+            Student.school_id == school_id,
+            Student.anonymized_at.is_(None),
+            or_(Student.status == "active", Student.id.in_(owing_ids)),
+        )
         .order_by(Student.admission_no)
         .options(
             joinedload(Student.person),
@@ -391,24 +402,12 @@ def list_arrears(
             .group_by(PaymentAllocation.student_id)
         ).all()
     )
-    eligible_period_ids = session.scalars(
-        select(AcademicPeriod.id)
-        .join(AcademicYear, AcademicYear.id == AcademicPeriod.academic_year_id)
-        .where(
-            AcademicPeriod.school_id == school_id,
-            (AcademicYear.year < period.academic_year.year)
-            | (
-                (AcademicYear.year == period.academic_year.year)
-                & (AcademicPeriod.sequence <= period.sequence)
-            ),
-        )
-    ).all()
-    ledger_balances = dict(
+    period_balances = dict(
         session.execute(
             select(LedgerEntry.student_id, func.coalesce(func.sum(LedgerEntry.amount), 0))
             .where(
                 LedgerEntry.school_id == school_id,
-                LedgerEntry.period_id.in_(eligible_period_ids),
+                LedgerEntry.period_id == period.id,
             )
             .group_by(LedgerEntry.student_id)
         ).all()
@@ -433,6 +432,7 @@ def list_arrears(
                 LedgerEntry.period_id == period.id,
                 LedgerEntry.amount < 0,
                 LedgerEntry.entry_type != "payment",
+                LedgerEntry.entry_type.notin_(BALANCE_FORWARD_ENTRY_TYPES),
             )
             .group_by(LedgerEntry.student_id)
         ).all()
@@ -456,16 +456,31 @@ def list_arrears(
     ).all():
         promises_by_student.setdefault(promise.student_id, promise)
     for student in students:
+        if account_status == "active" and student.status != "active":
+            continue
+        if account_status == "former" and student.status == "active":
+            continue
+        financial = financial_totals.get(student.id)
+        if financial is None or financial.outstanding <= 0:
+            continue
         assignments = [
             assignment
             for assignment in student.fee_assignments
             if assignment.fee_structure and assignment.fee_structure.period_id == period.id
         ]
-        if not assignments:
-            continue
         billed = sum((assignment.amount for assignment in assignments), Decimal("0"))
         paid = paid_by_student.get(student.id, Decimal("0"))
         due_events: list[dict] = []
+        if financial.opening_balance > 0:
+            billed += financial.opening_balance
+            due_events.append(
+                {
+                    "due_date": period.opening_date - timedelta(days=1),
+                    "amount": financial.opening_balance,
+                    "category_id": None,
+                    "reason": "Prior school balance",
+                }
+            )
         for assignment in assignments:
             structure = assignment.fee_structure
             if structure is None or not structure.total_amount:
@@ -504,12 +519,17 @@ def list_arrears(
                     "reason": requirement.name,
                 }
             )
-        balance = ledger_balances.get(student.id, billed - paid)
-        balance = max(balance, Decimal("0"))
-        if balance <= 0:
-            continue
+        balance = financial.outstanding
         scheduled = sum((event["amount"] for event in due_events), Decimal("0"))
-        reduction = min(paid + nonpayment_credits.get(student.id, Decimal("0")), scheduled)
+        reduction = max(
+            Decimal("0"),
+            min(
+                paid
+                + nonpayment_credits.get(student.id, Decimal("0"))
+                + max(-financial.opening_balance, Decimal("0")),
+                scheduled,
+            ),
+        )
         remaining_events: list[dict] = []
         for event in sorted(due_events, key=lambda item: item["due_date"]):
             consumed = min(reduction, event["amount"])
@@ -517,6 +537,25 @@ def list_arrears(
             remaining = event["amount"] - consumed
             if remaining > 0:
                 remaining_events.append(event | {"amount": remaining})
+        difference = balance - sum((event["amount"] for event in remaining_events), Decimal("0"))
+        if difference > 0:
+            remaining_events.append(
+                {
+                    "due_date": period.due_date,
+                    "amount": difference,
+                    "category_id": None,
+                    "reason": "Other posted balance",
+                }
+            )
+        elif difference < 0:
+            excess = -difference
+            for event in reversed(remaining_events):
+                reduction_here = min(excess, event["amount"])
+                event["amount"] -= reduction_here
+                excess -= reduction_here
+                if not excess:
+                    break
+            remaining_events = [event for event in remaining_events if event["amount"] > 0]
         overdue_events = [event for event in remaining_events if event["due_date"] < cutoff]
         overdue_amount = sum((event["amount"] for event in overdue_events), Decimal("0"))
         overdue_amount = min(overdue_amount, balance)
@@ -527,6 +566,18 @@ def list_arrears(
         enrollment = next(
             (item for item in student.enrollments if item.period_id == period.id), None
         )
+        placement_is_historical = enrollment is None
+        if enrollment is None:
+            enrollment = max(
+                (
+                    item
+                    for item in student.enrollments
+                    if (item.academic_year, item.term)
+                    <= (period.academic_year.year, period.sequence)
+                ),
+                key=lambda item: (item.academic_year, item.term),
+                default=None,
+            )
         academic_class = enrollment.academic_class if enrollment else None
         stream = enrollment.stream if enrollment else None
         if class_id and (not enrollment or enrollment.class_id != class_id):
@@ -593,11 +644,19 @@ def list_arrears(
                 student_id=student.id,
                 admission_no=student.admission_no,
                 student_name=f"{person.first_name} {person.last_name}",
-                class_name=academic_class.name if academic_class else "Unplaced",
+                student_status=student.status,
+                class_name=(
+                    f"Last: {academic_class.name}"
+                    if academic_class and placement_is_historical
+                    else academic_class.name
+                    if academic_class
+                    else "Unplaced"
+                ),
                 class_id=academic_class.id if academic_class else None,
                 stream_name=stream.name if stream else None,
                 stream_id=stream.id if stream else None,
                 boarding_status=student.boarding_status,
+                balance_carry_required=balance != period_balances.get(student.id, Decimal("0")),
                 guardian_name=(f"{guardian.first_name} {guardian.last_name}" if guardian else None),
                 guardian_phone=guardian.phone if guardian else None,
                 billed=billed,
@@ -878,6 +937,7 @@ def arrears_worklist_csv(
     boarding_status: str | None = None,
     fee_category_id: uuid.UUID | None = None,
     severity: str | None = None,
+    account_status: Literal["active", "former"] | None = None,
     session: Session = Depends(get_session),
     context: SchoolContext = Depends(require_permission("fees:read")),
 ):
@@ -894,6 +954,7 @@ def arrears_worklist_csv(
         boarding_status,
         fee_category_id,
         severity,
+        account_status,
     )
     output = io.StringIO()
     writer = csv.writer(output)
@@ -916,6 +977,8 @@ def arrears_worklist_csv(
             "Promise",
             "Promise due",
             "Promise status",
+            "Account status",
+            "Carry required",
         ]
     )
     for item in register.items:
@@ -939,6 +1002,8 @@ def arrears_worklist_csv(
                 promise.get("promised_amount", ""),
                 promise.get("due_date", ""),
                 promise.get("status", ""),
+                item.student_status,
+                "Yes" if item.balance_carry_required else "No",
             ]
         )
     headers = {"Content-Disposition": f'attachment; filename="arrears-{register.as_of}.csv"'}
@@ -1193,6 +1258,10 @@ def search_payment_learners(
 ):
     context.assert_school(school_id)
     period = resolve_period(session, school_id=school_id, period_id=period_id)
+    totals = load_learner_financial_totals(session, period=period)
+    inactive_owing_ids = {
+        student_id for student_id, account in totals.items() if account.outstanding > 0
+    }
     term = q.strip()
     live_balance = (
         select(func.coalesce(func.sum(LedgerEntry.amount), 0))
@@ -1207,13 +1276,17 @@ def search_payment_learners(
     query = (
         select(Student, Person, AcademicClass, Stream, live_balance.label("account_balance"))
         .join(Person, Person.id == Student.person_id)
-        .join(
+        .outerjoin(
             Enrollment,
             (Enrollment.student_id == Student.id) & (Enrollment.period_id == period_id),
         )
-        .join(AcademicClass, AcademicClass.id == Enrollment.class_id)
+        .outerjoin(AcademicClass, AcademicClass.id == Enrollment.class_id)
         .outerjoin(Stream, Stream.id == Enrollment.stream_id)
-        .where(Student.school_id == school_id, Student.status == "active")
+        .where(
+            Student.school_id == school_id,
+            Student.anonymized_at.is_(None),
+            or_(Student.status == "active", Student.id.in_(inactive_owing_ids)),
+        )
     )
     if term:
         guardian_people = (
@@ -1239,14 +1312,27 @@ def search_payment_learners(
     rows = session.execute(
         query.distinct().order_by(live_balance.desc(), Student.admission_no).limit(50)
     ).all()
-    totals = load_learner_financial_totals(session, period=period)
+    historical = last_placements(
+        session,
+        school_id=school_id,
+        through_period=period,
+        student_ids={
+            student.id for student, _, academic_class, _, _ in rows if academic_class is None
+        },
+    )
     return [
         {
             "id": student.id,
             "admission_no": student.admission_no,
             "full_name": f"{person.first_name} {person.last_name}",
-            "class_name": academic_class.name,
-            "stream_name": stream.name if stream else None,
+            "class_name": academic_class.name
+            if academic_class
+            else historical.get(student.id, (None, None, None))[1] or "Unplaced",
+            "stream_name": stream.name
+            if stream
+            else historical.get(student.id, (None, None, None))[2],
+            "status": student.status,
+            "placement_is_historical": academic_class is None and student.id in historical,
             "account_balance": totals[student.id].outstanding
             if student.id in totals
             else Decimal("0"),
@@ -1461,10 +1547,20 @@ def _resolved_allocations(
         raise HTTPException(
             status_code=409,
             detail=(
-                "Carry forward this learner's prior balance before recording a payment "
-                "in this term"
+                "Carry forward this learner's prior balance before recording a payment in this term"
             ),
         )
+    if student.status != "active":
+        if student.anonymized_at is not None or obligations["account_balance"] <= 0:
+            raise HTTPException(
+                status_code=409,
+                detail="This inactive learner account has no collectible balance",
+            )
+        if payload.amount > obligations["account_balance"]:
+            raise HTTPException(
+                status_code=422,
+                detail="Payment exceeds the inactive learner's open account balance",
+            )
     requested = list(payload.allocations)
     if not requested and payload.requirement_assignment_id:
         from harambeeone_api.schemas import PaymentAllocationCreate
@@ -1488,6 +1584,13 @@ def _resolved_allocations(
                     allocation_type="unallocated", amount=payload.amount - fee_amount
                 )
             )
+    if student.status != "active" and any(
+        item.allocation_type == "unallocated" for item in requested
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Allocate the full payment to this inactive learner's open obligations",
+        )
     if sum((item.amount for item in requested), Decimal("0")) != payload.amount:
         raise HTTPException(status_code=422, detail="Allocations must equal the payment amount")
     seen_targets: set[tuple[str, uuid.UUID | None]] = set()
@@ -1533,9 +1636,9 @@ def record_payment(
         writable=True,
     )
     student = session.scalar(
-        select(Student).where(
-            Student.id == payload.student_id, Student.school_id == context.school_id
-        )
+        select(Student)
+        .where(Student.id == payload.student_id, Student.school_id == context.school_id)
+        .with_for_update()
     )
     if student is None:
         raise HTTPException(status_code=404, detail="Learner not found")
@@ -1580,8 +1683,7 @@ def record_payment(
             and existing.period_id == period.id
             and existing.amount == payload.amount
             and existing.channel == payload.channel
-            and existing.payer_name
-            == (payload.payer_name.strip() if payload.payer_name else None)
+            and existing.payer_name == (payload.payer_name.strip() if payload.payer_name else None)
             and existing.note == (payload.note.strip() if payload.note else None)
         )
         same_allocations = True

@@ -505,6 +505,21 @@ passed on 2026-12-28. The previously noted movement migration remains
 unapplied there. Slice 4, discoverable inactive accounts with outstanding
 balances, is next.
 
+Slice 4: **COMPLETE LOCALLY**. The learner register separates active learners
+from withdrawn, completed, and archived accounts that still owe money. Payment
+search and the arrears worklist retain these accounts without implying current
+enrollment, show the last historical placement, and use the canonical school
+ledger balance. Bursars can follow up and collect only against an open
+obligation; prior balances must be carried into the selected period before
+posting, and inactive accounts cannot receive unallocated or excess credit.
+Idempotent receipt replay and tenant isolation are covered. A three-term
+regression also prevents past carry-forward entries from inflating the next
+period's opening balance. Ruff, 179 backend tests (one opt-in skip), web ESLint,
+the optimized 55-route build, and browser-test discovery passed on 2026-12-28.
+No hosted school database was mutated and no migration is required for this
+slice. Slice 5, truthful dashboard and scalable receipt registers, is next;
+isolated signed-in browser acceptance remains outstanding.
+
 ### Priority override - Stellar testnet campaign donations
 
 Status: **IN PROGRESS**
