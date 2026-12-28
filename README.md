@@ -137,6 +137,17 @@ actor. First-time placement still assigns an already published whole-class
 fee and applicable published requirements once. Deploy the latest database
 migration before using the reviewed movement flow on a hosted school.
 
+For a new term or year, the bursar closes the source period, carries its
+balance forward, reviews every learner's continuation or promotion, and
+publishes the destination period's fees and requirements before applying
+rollover. Placed learners receive only the new period's published whole-class
+fee and applicable published requirements; draft or targeted exceptions need
+separate review. Prior-period charges and payments remain in their original
+ledger, and the carried balance is a distinct destination entry. A transfer
+between linked school sections follows the same destination-billing rule:
+the receiving bursar confirms the class, stream, residence and period; the
+source section retains its own finance history.
+
 ### Harambee Support workflow
 
 ```text

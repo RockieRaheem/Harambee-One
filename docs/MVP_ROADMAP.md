@@ -486,8 +486,24 @@ cover preservation, confirmation, stale review, and retry. Ruff, 169 backend
 tests (one opt-in skip), web ESLint, and the optimized 55-route production
 build passed on 2026-12-27. Alembic has a single new head
 `e4b1c9d7f205`; the migration has **not** been applied to a hosted school
-database. Slice 3, published requirements during controlled rollover and
-section transfer, is next.
+database.
+
+Slice 3: **COMPLETE LOCALLY**. Controlled rollover now assigns the destination
+period's published whole-class fee and matching requirements in the
+same transaction as placement, after source close and balance carry. Published
+amounts are period-specific, so new term or year pricing does not rewrite old
+assignments, payments, or ledger entries; drafts remain unbilled. Linked-section
+transfer acceptance likewise posts only the receiving section's published fee
+and applicable requirements, with an explicit residence choice and strict
+stream validation. The source financial history is not copied
+between sections. Regression tests cover same-year term changes, new-year
+changes, residence-based targeting, idempotent retry, invalid stream, and
+injected assignment failures that roll back the entire placement. No hosted
+school database was mutated. Ruff, 174 backend tests (one opt-in skip), web
+ESLint, TypeScript validation, and the optimized 55-route production build
+passed on 2026-12-28. The previously noted movement migration remains
+unapplied there. Slice 4, discoverable inactive accounts with outstanding
+balances, is next.
 
 ### Priority override - Stellar testnet campaign donations
 

@@ -12,7 +12,10 @@ from harambeeone_api.auth import (
     require_permission,
     require_privileged_session,
 )
-from harambeeone_api.billing import assign_published_general_fee
+from harambeeone_api.billing import (
+    assign_published_general_fee,
+    assign_published_requirements,
+)
 from harambeeone_api.database import get_session
 from harambeeone_api.models import (
     AcademicClass,
@@ -428,8 +431,7 @@ def apply_rollover(
         raise HTTPException(
             status_code=422,
             detail=(
-                f"Submit one decision for every active learner "
-                f"({missing} missing, {extra} invalid)"
+                f"Submit one decision for every active learner ({missing} missing, {extra} invalid)"
             ),
         )
     locked_students = {
@@ -507,6 +509,16 @@ def apply_rollover(
                 period_id=destination.id,
                 student_id=student.id,
                 class_id=target_class.id,
+                actor=context.actor,
+            )
+            assign_published_requirements(
+                session,
+                school_id=context.school_id,
+                period_id=destination.id,
+                student_id=student.id,
+                class_id=target_class.id,
+                stream_id=target_stream.id if target_stream else None,
+                boarding_status=student.boarding_status,
                 actor=context.actor,
             )
         elif decision.decision in {"continue", "promote", "repeat", "hold"}:

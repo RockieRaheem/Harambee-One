@@ -166,7 +166,7 @@ def assign_published_general_fee(
     }
 
 
-def assign_published_requirements(
+def _matching_class_requirements(
     session: Session,
     *,
     school_id: uuid.UUID,
@@ -175,9 +175,9 @@ def assign_published_requirements(
     class_id: uuid.UUID,
     stream_id: uuid.UUID | None,
     boarding_status: str,
-    actor: str,
-) -> dict:
-    """Apply published mandatory requirements when a learner joins a class."""
+    publication_status: str,
+) -> tuple[list[Requirement], bool]:
+    """Find only requirements for this period and the learner's destination."""
     requirements = (
         session.scalars(
             select(Requirement)
@@ -186,7 +186,7 @@ def assign_published_requirements(
                 Requirement.school_id == school_id,
                 Requirement.period_id == period_id,
                 RequirementClass.class_id == class_id,
-                Requirement.status == "published",
+                Requirement.status == publication_status,
                 Requirement.is_active.is_(True),
             )
             .options(selectinload(Requirement.selected_learners))
@@ -207,6 +207,31 @@ def assign_published_requirements(
         if not requirement.is_mandatory and student_id not in selected_ids:
             continue
         eligible.append(requirement)
+    return eligible, bool(requirements)
+
+
+def assign_published_requirements(
+    session: Session,
+    *,
+    school_id: uuid.UUID,
+    period_id: uuid.UUID,
+    student_id: uuid.UUID,
+    class_id: uuid.UUID,
+    stream_id: uuid.UUID | None,
+    boarding_status: str,
+    actor: str,
+) -> dict:
+    """Apply published mandatory requirements when a learner joins a class."""
+    eligible, has_published = _matching_class_requirements(
+        session,
+        school_id=school_id,
+        period_id=period_id,
+        student_id=student_id,
+        class_id=class_id,
+        stream_id=stream_id,
+        boarding_status=boarding_status,
+        publication_status="published",
+    )
 
     existing_ids = (
         set(
@@ -224,8 +249,24 @@ def assign_published_requirements(
     if not pending:
         if eligible:
             return {"status": "already_assigned", "assigned_count": 0}
+        draft_eligible, _ = _matching_class_requirements(
+            session,
+            school_id=school_id,
+            period_id=period_id,
+            student_id=student_id,
+            class_id=class_id,
+            stream_id=stream_id,
+            boarding_status=boarding_status,
+            publication_status="draft",
+        )
         return {
-            "status": "not_applicable" if requirements else "not_configured",
+            "status": (
+                "pending_publication"
+                if draft_eligible
+                else "not_applicable"
+                if has_published
+                else "not_configured"
+            ),
             "assigned_count": 0,
         }
 

@@ -8,6 +8,7 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
+from harambeeone_api import learner_transfers as transfer_module
 from harambeeone_api.auth import AuthenticatedUser, get_current_user
 from harambeeone_api.database import Base, get_session
 from harambeeone_api.main import app
@@ -17,16 +18,23 @@ from harambeeone_api.models import (
     AcademicYear,
     AuditEvent,
     Enrollment,
+    FeeStructure,
     GuardianLink,
     IntegrationOutboxEvent,
     LearnerIdentity,
     LearnerTransferCase,
     LedgerEntry,
+    Payment,
+    PaymentAllocation,
     Person,
+    Requirement,
+    RequirementClass,
     School,
     SchoolMembership,
     SchoolOrganization,
     Student,
+    StudentFeeAssignment,
+    StudentRequirement,
 )
 
 
@@ -175,6 +183,8 @@ def transfer_workspace():
             "guardian": guardian.id,
             "target_period": target_period.id,
             "target_class": target_class.id,
+            "source_period": source_period.id,
+            "source_class": source_class.id,
             "identity": identity.id,
         }
 
@@ -215,6 +225,112 @@ def test_consent_transfer_acceptance_preserves_source_finance_and_is_idempotent(
     transfer_workspace,
 ) -> None:
     engine, ids, client = transfer_workspace
+    with Session(engine) as session:
+        source_requirement = Requirement(
+            school_id=ids["source"],
+            period_id=ids["source_period"],
+            name="Primary ream",
+            code="REAM",
+            requirement_type="school_item",
+            academic_year=2027,
+            term=1,
+            amount=Decimal("15000"),
+            status="published",
+        )
+        target_requirement = Requirement(
+            school_id=ids["target"],
+            period_id=ids["target_period"],
+            name="Secondary ream",
+            code="REAM",
+            requirement_type="school_item",
+            academic_year=2027,
+            term=1,
+            amount=Decimal("30000"),
+            boarding_status="boarding",
+            status="published",
+        )
+        day_requirement = Requirement(
+            school_id=ids["target"],
+            period_id=ids["target_period"],
+            name="Day transport",
+            code="TRANSPORT",
+            requirement_type="school_item",
+            academic_year=2027,
+            term=1,
+            amount=Decimal("10000"),
+            boarding_status="day",
+            status="published",
+        )
+        target_fee = FeeStructure(
+            school_id=ids["target"],
+            period_id=ids["target_period"],
+            class_id=ids["target_class"],
+            name="Secondary term fee",
+            academic_year=2027,
+            term=1,
+            total_amount=Decimal("400000"),
+            status="published",
+        )
+        session.add_all([source_requirement, target_requirement, day_requirement, target_fee])
+        session.flush()
+        session.add_all(
+            [
+                RequirementClass(
+                    requirement_id=source_requirement.id, class_id=ids["source_class"]
+                ),
+                RequirementClass(
+                    requirement_id=target_requirement.id, class_id=ids["target_class"]
+                ),
+                RequirementClass(requirement_id=day_requirement.id, class_id=ids["target_class"]),
+            ]
+        )
+        source_requirement_assignment = StudentRequirement(
+            requirement_id=source_requirement.id,
+            student_id=ids["student"],
+            expected_amount=Decimal("15000"),
+            expected_quantity=Decimal("1"),
+        )
+        session.add(source_requirement_assignment)
+        session.flush()
+        payment = Payment(
+            school_id=ids["source"],
+            period_id=ids["source_period"],
+            receipt_no="SOURCE-REC-001",
+            external_reference="SOURCE-BANK-001",
+            channel="bank",
+            amount=Decimal("50000"),
+        )
+        session.add(payment)
+        session.flush()
+        session.add_all(
+            [
+                LedgerEntry(
+                    school_id=ids["source"],
+                    period_id=ids["source_period"],
+                    student_id=ids["student"],
+                    entry_type="requirement_charge",
+                    amount=Decimal("15000"),
+                    reference="SOURCE-REAM",
+                    requirement_assignment_id=source_requirement_assignment.id,
+                ),
+                LedgerEntry(
+                    school_id=ids["source"],
+                    period_id=ids["source_period"],
+                    student_id=ids["student"],
+                    entry_type="payment",
+                    amount=Decimal("-50000"),
+                    reference="SOURCE-BANK-001",
+                    payment_id=payment.id,
+                ),
+                PaymentAllocation(
+                    payment_id=payment.id,
+                    student_id=ids["student"],
+                    allocation_type="fees",
+                    amount=Decimal("50000"),
+                ),
+            ]
+        )
+        session.commit()
     created = create_case(client, ids)
     assert created.status_code == 201, created.text
     case_id = created.json()["id"]
@@ -226,9 +342,13 @@ def test_consent_transfer_acceptance_preserves_source_finance_and_is_idempotent(
             "admission_no": "SEC-001",
             "class_id": str(ids["target_class"]),
             "period_id": str(ids["target_period"]),
+            "boarding_status": "boarding",
         },
     )
     assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["fee_assignment"]["status"] == "assigned"
+    assert accepted.json()["requirement_assignment"]["status"] == "assigned"
+    assert accepted.json()["requirement_assignment"]["charge_total"] == "30000.00"
     target_student_id = accepted.json()["target_student_id"]
     replay = client.post(
         f"/api/v1/learner-transfers/{case_id}/decision",
@@ -238,6 +358,7 @@ def test_consent_transfer_acceptance_preserves_source_finance_and_is_idempotent(
             "admission_no": "SEC-001",
             "class_id": str(ids["target_class"]),
             "period_id": str(ids["target_period"]),
+            "boarding_status": "boarding",
         },
     )
     assert replay.status_code == 200
@@ -248,12 +369,49 @@ def test_consent_transfer_acceptance_preserves_source_finance_and_is_idempotent(
         assert source.status == "transferred"
         assert target.school_id == ids["target"]
         assert target.learner_identity_id == ids["identity"]
+        assert target.boarding_status == "boarding"
         assert (
             session.scalar(
                 select(func.count(LedgerEntry.id)).where(LedgerEntry.student_id == source.id)
             )
+            == 3
+        )
+        assert (
+            session.scalar(select(func.count(Payment.id)).where(Payment.school_id == ids["source"]))
             == 1
         )
+        assert (
+            session.scalar(select(func.count(Payment.id)).where(Payment.school_id == ids["target"]))
+            == 0
+        )
+        assert (
+            session.scalar(
+                select(func.count(StudentRequirement.id)).where(
+                    StudentRequirement.student_id == source.id
+                )
+            )
+            == 1
+        )
+        target_requirements = session.scalars(
+            select(StudentRequirement).where(StudentRequirement.student_id == target.id)
+        ).all()
+        assert len(target_requirements) == 1
+        assert target_requirements[0].expected_amount == Decimal("30000")
+        assert (
+            session.scalar(
+                select(func.count(StudentFeeAssignment.id)).where(
+                    StudentFeeAssignment.student_id == target.id
+                )
+            )
+            == 1
+        )
+        target_entries = session.scalars(
+            select(LedgerEntry).where(LedgerEntry.student_id == target.id)
+        ).all()
+        assert sorted((item.entry_type, item.amount) for item in target_entries) == [
+            ("fee_charge", Decimal("400000")),
+            ("requirement_charge", Decimal("30000")),
+        ]
         assert (
             session.scalar(
                 select(func.count(Student.id)).where(Student.learner_identity_id == ids["identity"])
@@ -371,3 +529,65 @@ def test_duplicate_target_admission_is_rejected_without_partial_transfer(
         assert case.status == "pending"
         assert case.target_student_id is None
         assert session.get(Student, ids["student"]).status == "active"
+
+
+def test_unknown_target_stream_is_rejected_before_creating_learner(
+    transfer_workspace,
+) -> None:
+    engine, ids, client = transfer_workspace
+    case_id = create_case(client, ids).json()["id"]
+    response = client.post(
+        f"/api/v1/learner-transfers/{case_id}/decision",
+        headers={"X-School-ID": str(ids["target"])},
+        json={
+            "action": "accept",
+            "admission_no": "SEC-UNKNOWN-STREAM",
+            "class_id": str(ids["target_class"]),
+            "stream_id": str(uuid.uuid4()),
+            "period_id": str(ids["target_period"]),
+        },
+    )
+    assert response.status_code == 422
+    with Session(engine) as session:
+        case = session.get(LearnerTransferCase, uuid.UUID(case_id))
+        assert case.status == "pending"
+        assert case.target_student_id is None
+        assert session.get(Student, ids["student"]).status == "active"
+
+
+def test_requirement_assignment_failure_rolls_back_whole_transfer(
+    transfer_workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine, ids, client = transfer_workspace
+    case_id = create_case(client, ids).json()["id"]
+
+    def fail_requirements(*_args, **_kwargs):
+        raise RuntimeError("injected requirement failure")
+
+    monkeypatch.setattr(transfer_module, "assign_published_requirements", fail_requirements)
+    with pytest.raises(RuntimeError, match="injected requirement failure"):
+        client.post(
+            f"/api/v1/learner-transfers/{case_id}/decision",
+            headers={"X-School-ID": str(ids["target"])},
+            json={
+                "action": "accept",
+                "admission_no": "SEC-ROLLBACK",
+                "class_id": str(ids["target_class"]),
+                "period_id": str(ids["target_period"]),
+            },
+        )
+    with Session(engine) as session:
+        case = session.get(LearnerTransferCase, uuid.UUID(case_id))
+        assert case.status == "pending"
+        assert case.target_student_id is None
+        assert session.get(Student, ids["student"]).status == "active"
+        assert (
+            session.scalar(select(func.count(Student.id)).where(Student.school_id == ids["target"]))
+            == 0
+        )
+        assert (
+            session.scalar(
+                select(func.count(LedgerEntry.id)).where(LedgerEntry.school_id == ids["target"])
+            )
+            == 0
+        )

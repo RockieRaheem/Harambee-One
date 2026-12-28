@@ -177,6 +177,7 @@ class LearnerTransferDecision(BaseModel):
     class_id: uuid.UUID | None = None
     stream_id: uuid.UUID | None = None
     period_id: uuid.UUID | None = None
+    boarding_status: str | None = Field(default=None, pattern="^(day|boarding|half_boarding)$")
 
     @model_validator(mode="after")
     def validate_transfer_decision(self):

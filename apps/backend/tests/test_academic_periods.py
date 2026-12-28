@@ -41,6 +41,7 @@ from harambeeone_api.models import (
     PeriodReopeningLearner,
     Person,
     Requirement,
+    RequirementClass,
     School,
     SchoolMembership,
     SchoolProgramme,
@@ -49,6 +50,7 @@ from harambeeone_api.models import (
     StatementTransaction,
     Student,
     StudentFeeAssignment,
+    StudentRequirement,
 )
 
 
@@ -1021,10 +1023,20 @@ def test_balance_carry_rolls_back_after_posting_failure(
 
 
 def prepare_rollover(
-    engine, client: TestClient, school_id: uuid.UUID, learner_specs: list[tuple[str, str]]
+    engine,
+    client: TestClient,
+    school_id: uuid.UUID,
+    learner_specs: list[tuple[str, str]],
+    *,
+    source_fee_amount: Decimal | None = None,
+    source_requirement_amount: Decimal | None = None,
+    same_year: bool = False,
 ) -> tuple[dict, dict, dict[str, uuid.UUID], dict[str, uuid.UUID]]:
-    source = create_single_period_year(client, school_id, 2027)
-    destination = create_single_period_year(client, school_id, 2028)
+    if same_year:
+        source, destination = create_year(client, school_id, 2027)
+    else:
+        source = create_single_period_year(client, school_id, 2027)
+        destination = create_single_period_year(client, school_id, 2028)
     with Session(engine) as session:
         primary_six = AcademicClass(
             school_id=school_id,
@@ -1064,6 +1076,76 @@ def prepare_rollover(
                     period_id=uuid.UUID(source["id"]),
                     academic_year=2027,
                     term=1,
+                )
+            )
+        if source_fee_amount is not None:
+            source_fee = FeeStructure(
+                school_id=school_id,
+                period_id=uuid.UUID(source["id"]),
+                class_id=class_ids[learner_specs[0][1]],
+                name="Source-year general fee",
+                academic_year=2027,
+                term=1,
+                total_amount=source_fee_amount,
+                status="published",
+            )
+            session.add(source_fee)
+            session.flush()
+            source_assignment = StudentFeeAssignment(
+                student_id=student_ids[learner_specs[0][0]],
+                fee_structure_id=source_fee.id,
+                amount=source_fee_amount,
+            )
+            session.add(source_assignment)
+            session.flush()
+            session.add(
+                LedgerEntry(
+                    school_id=school_id,
+                    period_id=uuid.UUID(source["id"]),
+                    student_id=student_ids[learner_specs[0][0]],
+                    entry_type="fee_charge",
+                    amount=source_fee_amount,
+                    reference=f"FEE:{source_assignment.id}",
+                    fee_assignment_id=source_assignment.id,
+                )
+            )
+        if source_requirement_amount is not None:
+            source_requirement = Requirement(
+                school_id=school_id,
+                period_id=uuid.UUID(source["id"]),
+                name="School ream",
+                code="REAM",
+                requirement_type="school_item",
+                academic_year=2027,
+                term=1,
+                amount=source_requirement_amount,
+                status="published",
+            )
+            session.add(source_requirement)
+            session.flush()
+            session.add(
+                RequirementClass(
+                    requirement_id=source_requirement.id,
+                    class_id=class_ids[learner_specs[0][1]],
+                )
+            )
+            source_requirement_assignment = StudentRequirement(
+                requirement_id=source_requirement.id,
+                student_id=student_ids[learner_specs[0][0]],
+                expected_amount=source_requirement_amount,
+                expected_quantity=Decimal("1"),
+            )
+            session.add(source_requirement_assignment)
+            session.flush()
+            session.add(
+                LedgerEntry(
+                    school_id=school_id,
+                    period_id=uuid.UUID(source["id"]),
+                    student_id=student_ids[learner_specs[0][0]],
+                    entry_type="requirement_charge",
+                    amount=source_requirement_amount,
+                    reference=f"REQ:{source_requirement_assignment.id}",
+                    requirement_assignment_id=source_requirement_assignment.id,
                 )
             )
         session.commit()
@@ -1199,6 +1281,189 @@ def test_learner_rollover_applies_all_decisions_once(period_workspace) -> None:
     )
 
 
+def test_rollover_uses_destination_year_prices_without_rewriting_source(period_workspace) -> None:
+    engine, _user_id, school_id, _other_id, client = period_workspace
+    source, destination, students, classes = prepare_rollover(
+        engine,
+        client,
+        school_id,
+        [("YEAR-CHANGE", "P6")],
+        source_fee_amount=Decimal("100000"),
+        source_requirement_amount=Decimal("15000"),
+    )
+    student_id = students["YEAR-CHANGE"]
+    with Session(engine) as session:
+        destination_fee = FeeStructure(
+            school_id=school_id,
+            period_id=uuid.UUID(destination["id"]),
+            class_id=classes["P7"],
+            name="New-year general fee",
+            academic_year=2028,
+            term=1,
+            total_amount=Decimal("120000"),
+            status="published",
+        )
+        destination_requirement = Requirement(
+            school_id=school_id,
+            period_id=uuid.UUID(destination["id"]),
+            name="School ream",
+            code="REAM",
+            requirement_type="school_item",
+            academic_year=2028,
+            term=1,
+            amount=Decimal("25000"),
+            status="published",
+        )
+        draft_requirement = Requirement(
+            school_id=school_id,
+            period_id=uuid.UUID(destination["id"]),
+            name="Unpublished sports kit",
+            code="SPORTS",
+            requirement_type="school_item",
+            academic_year=2028,
+            term=1,
+            amount=Decimal("45000"),
+            status="draft",
+        )
+        session.add_all([destination_fee, destination_requirement, draft_requirement])
+        session.flush()
+        session.add_all(
+            [
+                RequirementClass(requirement_id=destination_requirement.id, class_id=classes["P7"]),
+                RequirementClass(requirement_id=draft_requirement.id, class_id=classes["P7"]),
+            ]
+        )
+        session.commit()
+
+    payload = {
+        "destination_period_id": destination["id"],
+        "idempotency_key": "new-year-price-review",
+        "decisions": [
+            {
+                "student_id": str(student_id),
+                "decision": "promote",
+                "target_class_id": str(classes["P7"]),
+                "reviewed": True,
+            }
+        ],
+    }
+    posted = client.post(f"/api/v1/learner-rollovers/{source['id']}", json=payload)
+    assert posted.status_code == 201, posted.text
+    replay = client.post(f"/api/v1/learner-rollovers/{source['id']}", json=payload)
+    assert replay.status_code == 200, replay.text
+    with Session(engine) as session:
+        source_entries = session.scalars(
+            select(LedgerEntry).where(
+                LedgerEntry.student_id == student_id,
+                LedgerEntry.period_id == uuid.UUID(source["id"]),
+            )
+        ).all()
+        assert sorted(item.amount for item in source_entries) == [
+            Decimal("15000"),
+            Decimal("100000"),
+        ]
+        destination_entries = session.scalars(
+            select(LedgerEntry).where(
+                LedgerEntry.student_id == student_id,
+                LedgerEntry.period_id == uuid.UUID(destination["id"]),
+            )
+        ).all()
+        assert sorted((item.entry_type, item.amount) for item in destination_entries) == [
+            ("carried_balance", Decimal("115000")),
+            ("fee_charge", Decimal("120000")),
+            ("requirement_charge", Decimal("25000")),
+        ]
+        assignments = session.scalars(
+            select(StudentRequirement).where(StudentRequirement.student_id == student_id)
+        ).all()
+        assert sorted(item.expected_amount for item in assignments) == [
+            Decimal("15000"),
+            Decimal("25000"),
+        ]
+        source_period = session.get(AcademicPeriod, uuid.UUID(source["id"]))
+        destination_period = session.get(AcademicPeriod, uuid.UUID(destination["id"]))
+        assert load_learner_financial_totals(session, period=source_period, student_id=student_id)[
+            student_id
+        ].closing_balance == Decimal("115000")
+        assert load_learner_financial_totals(
+            session, period=destination_period, student_id=student_id
+        )[student_id].closing_balance == Decimal("260000")
+
+
+def test_rollover_uses_new_term_prices_without_rewriting_previous_term(
+    period_workspace,
+) -> None:
+    engine, _user_id, school_id, _other_id, client = period_workspace
+    source, destination, students, classes = prepare_rollover(
+        engine,
+        client,
+        school_id,
+        [("TERM-CHANGE", "P6")],
+        source_fee_amount=Decimal("100000"),
+        source_requirement_amount=Decimal("15000"),
+        same_year=True,
+    )
+    student_id = students["TERM-CHANGE"]
+    with Session(engine) as session:
+        fee = FeeStructure(
+            school_id=school_id,
+            period_id=uuid.UUID(destination["id"]),
+            class_id=classes["P6"],
+            name="Term 2 general fee",
+            academic_year=2027,
+            term=2,
+            total_amount=Decimal("130000"),
+            status="published",
+        )
+        requirement = Requirement(
+            school_id=school_id,
+            period_id=uuid.UUID(destination["id"]),
+            name="School ream",
+            code="REAM",
+            requirement_type="school_item",
+            academic_year=2027,
+            term=2,
+            amount=Decimal("20000"),
+            status="published",
+        )
+        session.add_all([fee, requirement])
+        session.flush()
+        session.add(RequirementClass(requirement_id=requirement.id, class_id=classes["P6"]))
+        session.commit()
+    posted = client.post(
+        f"/api/v1/learner-rollovers/{source['id']}",
+        json={
+            "destination_period_id": destination["id"],
+            "idempotency_key": "new-term-price-review",
+            "decisions": [
+                {
+                    "student_id": str(student_id),
+                    "decision": "continue",
+                    "target_class_id": str(classes["P6"]),
+                    "reviewed": True,
+                }
+            ],
+        },
+    )
+    assert posted.status_code == 201, posted.text
+    with Session(engine) as session:
+        entries = session.scalars(
+            select(LedgerEntry).where(LedgerEntry.student_id == student_id)
+        ).all()
+        source_amounts = sorted(
+            item.amount for item in entries if item.period_id == uuid.UUID(source["id"])
+        )
+        destination_amounts = sorted(
+            item.amount for item in entries if item.period_id == uuid.UUID(destination["id"])
+        )
+        assert source_amounts == [Decimal("15000"), Decimal("100000")]
+        assert destination_amounts == [
+            Decimal("20000"),
+            Decimal("115000"),
+            Decimal("130000"),
+        ]
+
+
 def test_learner_rollover_rejects_incomplete_or_invalid_review(period_workspace) -> None:
     engine, _user_id, school_id, _other_id, client = period_workspace
     source, destination, students, classes = prepare_rollover(
@@ -1287,6 +1552,69 @@ def test_learner_rollover_rolls_back_partial_placement(
             == 0
         )
         assert session.get(Student, students["ROLLBACK"]).status == "active"
+
+
+def test_requirement_failure_rolls_back_rollover_and_destination_fee(
+    period_workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine, _user_id, school_id, _other_id, client = period_workspace
+    source, destination, students, classes = prepare_rollover(
+        engine, client, school_id, [("REQ-ROLLBACK", "P6")]
+    )
+    with Session(engine) as session:
+        session.add(
+            FeeStructure(
+                school_id=school_id,
+                period_id=uuid.UUID(destination["id"]),
+                class_id=classes["P7"],
+                name="Destination general fee",
+                academic_year=2028,
+                term=1,
+                total_amount=Decimal("120000"),
+                status="published",
+            )
+        )
+        session.commit()
+
+    def fail_requirements(*_args, **_kwargs):
+        raise RuntimeError("injected requirement failure")
+
+    monkeypatch.setattr(rollover_module, "assign_published_requirements", fail_requirements)
+    with pytest.raises(RuntimeError, match="injected requirement failure"):
+        client.post(
+            f"/api/v1/learner-rollovers/{source['id']}",
+            json={
+                "destination_period_id": destination["id"],
+                "idempotency_key": "requirement-rollback-rollover",
+                "decisions": [
+                    {
+                        "student_id": str(students["REQ-ROLLBACK"]),
+                        "decision": "promote",
+                        "target_class_id": str(classes["P7"]),
+                        "reviewed": True,
+                    }
+                ],
+            },
+        )
+    with Session(engine) as session:
+        assert session.scalar(select(func.count(LearnerRollover.id))) == 0
+        assert (
+            session.scalar(
+                select(func.count(Enrollment.id)).where(
+                    Enrollment.period_id == uuid.UUID(destination["id"])
+                )
+            )
+            == 0
+        )
+        assert (
+            session.scalar(
+                select(func.count(StudentFeeAssignment.id)).where(
+                    StudentFeeAssignment.student_id == students["REQ-ROLLBACK"]
+                )
+            )
+            == 0
+        )
+        assert session.get(Student, students["REQ-ROLLBACK"]).status == "active"
 
 
 def test_day_care_classless_learner_continues_with_close_evidence(period_workspace) -> None:

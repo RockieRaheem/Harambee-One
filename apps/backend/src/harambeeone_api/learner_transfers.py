@@ -7,7 +7,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from harambeeone_api.auth import SchoolContext, require_permission
-from harambeeone_api.billing import assign_published_general_fee
+from harambeeone_api.billing import (
+    assign_published_general_fee,
+    assign_published_requirements,
+)
 from harambeeone_api.database import get_session
 from harambeeone_api.integrations import deliver_outbox_events, enqueue_integration_event
 from harambeeone_api.models import (
@@ -49,6 +52,7 @@ def _case_payload(case: LearnerTransferCase, session: Session, school_id: uuid.U
             if part
         ),
         "learner_gender": case.learner_gender,
+        "learner_boarding_status": case.learner_boarding_status,
         "learner_date_of_birth": case.learner_date_of_birth,
         "learner_identification_number": case.learner_identification_number,
         "guardian_name": f"{case.guardian_first_name} {case.guardian_last_name}",
@@ -316,7 +320,7 @@ def decide_transfer(
     if academic_class is None or academic_class.school_id != context.school_id:
         raise HTTPException(status_code=422, detail="Class does not belong to the target section")
     stream = session.get(Stream, payload.stream_id) if payload.stream_id else None
-    if stream is not None and stream.class_id != academic_class.id:
+    if payload.stream_id and (stream is None or stream.class_id != academic_class.id):
         raise HTTPException(status_code=422, detail="Stream does not belong to the selected class")
     period = resolve_period(
         session, school_id=context.school_id, period_id=payload.period_id, writable=True
@@ -339,7 +343,7 @@ def decide_transfer(
         admission_no=payload.admission_no.strip(),
         learner_identification_number=case.learner_identification_number,
         gender=case.learner_gender,
-        boarding_status=case.learner_boarding_status,
+        boarding_status=payload.boarding_status or case.learner_boarding_status,
         nationality=case.learner_nationality,
     )
     session.add(student)
@@ -371,7 +375,7 @@ def decide_transfer(
         Enrollment(
             student_id=student.id,
             class_id=academic_class.id,
-            stream_id=payload.stream_id,
+            stream_id=stream.id if stream else None,
             period_id=period.id,
             academic_year=period.academic_year.year,
             term=period.sequence,
@@ -383,6 +387,16 @@ def decide_transfer(
         period_id=period.id,
         student_id=student.id,
         class_id=academic_class.id,
+        actor=context.actor,
+    )
+    requirement_assignment = assign_published_requirements(
+        session,
+        school_id=context.school_id,
+        period_id=period.id,
+        student_id=student.id,
+        class_id=academic_class.id,
+        stream_id=stream.id if stream else None,
+        boarding_status=student.boarding_status,
         actor=context.actor,
     )
     source_student.status = "transferred"
@@ -430,6 +444,7 @@ def decide_transfer(
         ) from error
     result = _case_payload(case, session, context.school_id)
     result["fee_assignment"] = fee_assignment
+    result["requirement_assignment"] = requirement_assignment
     background_tasks.add_task(deliver_outbox_events, session.get_bind(), event_ids)
     return result
 
