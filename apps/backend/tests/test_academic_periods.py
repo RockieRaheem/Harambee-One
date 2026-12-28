@@ -2163,8 +2163,8 @@ def test_selected_period_filters_core_bursar_registers(period_workspace) -> None
     assert client.get(f"/api/v1/payments?{second_query}").json()[0]["amount"] == "700.00"
     first_dashboard = client.get(f"/api/v1/dashboard?{first_query}").json()
     second_dashboard = client.get(f"/api/v1/dashboard?{second_query}").json()
-    assert first_dashboard["metrics"]["billed"] == 1000.0
-    assert second_dashboard["metrics"]["billed"] == 2000.0
+    assert Decimal(first_dashboard["metrics"]["billed"]) == Decimal("1000")
+    assert Decimal(second_dashboard["metrics"]["billed"]) == Decimal("2000")
     report_dates = "&start_date=2020-01-01&end_date=2100-12-31"
     first_report = client.get(f"/api/v1/reports/collections?{first_query}{report_dates}").json()
     second_report = client.get(f"/api/v1/reports/collections?{second_query}{report_dates}").json()

@@ -517,8 +517,24 @@ regression also prevents past carry-forward entries from inflating the next
 period's opening balance. Ruff, 179 backend tests (one opt-in skip), web ESLint,
 the optimized 55-route build, and browser-test discovery passed on 2026-12-28.
 No hosted school database was mutated and no migration is required for this
-slice. Slice 5, truthful dashboard and scalable receipt registers, is next;
-isolated signed-in browser acceptance remains outstanding.
+slice.
+
+Slice 5: **COMPLETE LOCALLY**. The bursar dashboard now shows exact
+ledger-derived net assessments, net posted collections, and gross positive
+learner balances without offsetting one learner's debt with another learner's
+credit. Its recent activity says posted, not reconciled, and its seven-day
+collection view uses actual dated payment and correction totals instead of
+placeholder bars. The receipt register now searches and paginates all term
+payments server-side, with full-term receipt, correction, and net-collection
+summaries independent of the current page. Tenant and permission checks,
+bounded page sizes, and a period/date lookup index support the register.
+Regressions cover refunds, credits, a former owing learner, 205 receipts,
+filters, paging, input validation, and cross-school denial. Ruff, 181 backend
+tests (one opt-in skip), web ESLint, the optimized 55-route build, and
+browser-test discovery passed on 2026-12-29. Alembic has one new local head
+`a6f2e9c41d83`; neither this index nor the earlier movement migration has
+been applied to a hosted school database. Slice 6, isolated signed-in browser
+journey acceptance, remains outstanding.
 
 ### Priority override - Stellar testnet campaign donations
 

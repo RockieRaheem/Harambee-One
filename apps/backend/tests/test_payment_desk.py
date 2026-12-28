@@ -521,3 +521,153 @@ def test_invalid_split_and_cross_school_requests_leave_no_partial_history(
     with Session(engine) as session:
         assert session.scalar(select(func.count(Payment.id))) == 0
         assert session.scalar(select(func.count(PaymentAllocation.id))) == 0
+
+
+def test_dashboard_gross_debt_and_receipt_totals_agree_after_refund(payment_workspace) -> None:
+    engine, ids, client = payment_workspace
+    with Session(engine) as session:
+        person = Person(first_name="Former", last_name="Credit")
+        session.add(person)
+        session.flush()
+        learner = Student(
+            school_id=ids["school"],
+            person_id=person.id,
+            admission_no="CREDIT-001",
+            gender="other",
+            status="completed",
+        )
+        session.add(learner)
+        session.flush()
+        session.add(
+            LedgerEntry(
+                school_id=ids["school"],
+                period_id=ids["period"],
+                student_id=learner.id,
+                entry_type="opening_balance",
+                amount=Decimal("-500000"),
+                reference="CREDIT-OPENING",
+            )
+        )
+        session.commit()
+
+    original = client.post("/api/v1/payments", json=payment_payload(ids))
+    assert original.status_code == 201, original.text
+    refund = client.post(
+        f"/api/v1/payments/{original.json()['id']}/corrections",
+        json={
+            "action": "refund",
+            "amount": 50000,
+            "reason": "Confirmed duplicate collection",
+            "idempotency_key": "dashboard-refund-001",
+        },
+    )
+    assert refund.status_code == 200, refund.text
+    params = {"school_id": str(ids["school"]), "period_id": str(ids["period"])}
+    dashboard = client.get("/api/v1/dashboard", params=params)
+    register = client.get("/api/v1/payments/register", params=params)
+    report = client.get(
+        "/api/v1/reports/collections",
+        params={**params, "start_date": "2020-01-01", "end_date": "2030-12-31"},
+    )
+    assert dashboard.status_code == register.status_code == report.status_code == 200
+    metrics = dashboard.json()["metrics"]
+    assert Decimal(metrics["billed"]) == Decimal("400000")
+    assert Decimal(metrics["collected"]) == Decimal("200000")
+    assert Decimal(metrics["outstanding"]) == Decimal("200000")
+    assert metrics["activeLearners"] == 1
+    assert metrics["accountsInArrears"] == 1
+    assert dashboard.json()["activity"][0]["status"] == "POSTED"
+    assert sum(
+        (Decimal(day["amount"]) for day in dashboard.json()["dailyCollections"]), Decimal("0")
+    ) == Decimal("200000")
+    summary = register.json()["summary"]
+    assert summary["receipts"] == 1
+    assert summary["corrections"] == 1
+    assert Decimal(summary["net_collected"]) == Decimal(report.json()["collected"])
+
+
+def test_receipt_register_paginates_all_period_rows_and_filters_server_side(
+    payment_workspace,
+) -> None:
+    engine, ids, client = payment_workspace
+    with Session(engine) as session:
+        for number in range(205):
+            payment = Payment(
+                school_id=ids["school"],
+                period_id=ids["period"],
+                receipt_no=f"PAGE-RECEIPT-{number:06d}",
+                external_reference=f"PAGE-SOURCE-{number:06d}",
+                payer_name="Sarah Kato",
+                channel="cash" if number % 2 else "schoolpay",
+                amount=Decimal("1"),
+            )
+            session.add(payment)
+            session.flush()
+            session.add_all(
+                [
+                    PaymentAllocation(
+                        payment_id=payment.id,
+                        student_id=ids["learner"],
+                        allocation_type="fees",
+                        amount=Decimal("1"),
+                    ),
+                    SettlementAnchor(
+                        payment_id=payment.id,
+                        commitment_hash=f"{number + 1:064x}",
+                        status="pending",
+                    ),
+                    LedgerEntry(
+                        school_id=ids["school"],
+                        period_id=ids["period"],
+                        student_id=ids["learner"],
+                        entry_type="payment",
+                        amount=Decimal("-1"),
+                        payment_id=payment.id,
+                        reference=f"PAGE-LEDGER-{number:06d}",
+                    ),
+                ]
+            )
+        session.commit()
+
+    base = {"school_id": str(ids["school"]), "period_id": str(ids["period"])}
+    first = client.get("/api/v1/payments/register", params=base)
+    last = client.get("/api/v1/payments/register", params={**base, "page": 9})
+    assert first.status_code == last.status_code == 200
+    assert first.json()["total"] == last.json()["total"] == 205
+    assert len(first.json()["items"]) == 25
+    assert len(last.json()["items"]) == 5
+    assert not {item["id"] for item in first.json()["items"]} & {
+        item["id"] for item in last.json()["items"]
+    }
+    assert first.json()["summary"] == {
+        "receipts": 205,
+        "corrections": 0,
+        "net_collected": "205.00",
+    }
+    exact = client.get("/api/v1/payments/register", params={**base, "q": "PAGE-RECEIPT-000201"})
+    assert exact.status_code == 200
+    assert exact.json()["total"] == 1
+    assert exact.json()["items"][0]["receipt_no"] == "PAGE-RECEIPT-000201"
+    literal_wildcard = client.get("/api/v1/payments/register", params={**base, "q": "%"})
+    assert literal_wildcard.status_code == 200
+    assert literal_wildcard.json()["total"] == 0
+    schoolpay = client.get("/api/v1/payments/register", params={**base, "channel": "schoolpay"})
+    assert schoolpay.status_code == 200
+    assert schoolpay.json()["total"] == 103
+    assert (
+        client.get("/api/v1/payments/register", params={**base, "page_size": 101}).status_code
+        == 422
+    )
+    assert (
+        client.get(
+            "/api/v1/payments/register", params={**base, "transaction_type": "invalid"}
+        ).status_code
+        == 422
+    )
+    assert (
+        client.get(
+            "/api/v1/payments/register",
+            params={**base, "school_id": str(ids["other_school"])},
+        ).status_code
+        == 403
+    )

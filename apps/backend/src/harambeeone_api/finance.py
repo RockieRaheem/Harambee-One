@@ -6,9 +6,9 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
@@ -66,6 +66,8 @@ from harambeeone_api.schemas import (
     PaymentChannelUpdate,
     PaymentCorrectionCreate,
     PaymentCreate,
+    PaymentRegisterPage,
+    PaymentRegisterSummary,
     PaymentSummary,
     ReceiptDetail,
     ReceiptReissueCreate,
@@ -1452,6 +1454,10 @@ def list_payments(
         .order_by(Payment.received_at.desc(), Payment.id.desc())
         .limit(200)
     ).all()
+    return _payment_summaries(session, payments)
+
+
+def _payment_summaries(session: Session, payments: list[Payment]) -> list[PaymentSummary]:
     if not payments:
         return []
 
@@ -1528,6 +1534,86 @@ def list_payments(
             )
         )
     return summaries
+
+
+@router.get("/payments/register", response_model=PaymentRegisterPage)
+def payment_register(
+    school_id: uuid.UUID,
+    period_id: uuid.UUID | None = None,
+    q: str | None = Query(default=None, max_length=100),
+    channel: str | None = Query(default=None, max_length=30),
+    transaction_type: Literal["receipt", "refund", "reversal"] | None = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+    session: Session = Depends(get_session),
+    context: SchoolContext = Depends(require_permission("payments:read")),
+) -> PaymentRegisterPage:
+    context.assert_school(school_id)
+    period = resolve_period(session, school_id=school_id, period_id=period_id)
+    scope = (Payment.school_id == school_id, Payment.period_id == period.id)
+    summary_row = session.execute(
+        select(
+            func.coalesce(func.sum(case((Payment.transaction_type == "receipt", 1), else_=0)), 0),
+            func.coalesce(func.sum(case((Payment.transaction_type != "receipt", 1), else_=0)), 0),
+            func.coalesce(func.sum(Payment.amount), 0),
+        ).where(*scope)
+    ).one()
+    filters = list(scope)
+    if channel:
+        filters.append(Payment.channel == channel)
+    if transaction_type:
+        filters.append(Payment.transaction_type == transaction_type)
+    if q and (term := q.strip()):
+        escape_char = chr(92)
+        escaped_term = (
+            term.replace(escape_char, escape_char * 2)
+            .replace("%", escape_char + "%")
+            .replace("_", escape_char + "_")
+        )
+        pattern = f"%{escaped_term}%"
+        matching_learner = (
+            select(PaymentAllocation.id)
+            .join(Student, Student.id == PaymentAllocation.student_id)
+            .join(Person, Person.id == Student.person_id)
+            .where(
+                PaymentAllocation.payment_id == Payment.id,
+                Student.school_id == school_id,
+                or_(
+                    Student.admission_no.ilike(pattern, escape=escape_char),
+                    Person.first_name.ilike(pattern, escape=escape_char),
+                    Person.last_name.ilike(pattern, escape=escape_char),
+                    (Person.first_name + " " + Person.last_name).ilike(pattern, escape=escape_char),
+                ),
+            )
+            .exists()
+        )
+        filters.append(
+            or_(
+                Payment.receipt_no.ilike(pattern, escape=escape_char),
+                Payment.external_reference.ilike(pattern, escape=escape_char),
+                Payment.payer_name.ilike(pattern, escape=escape_char),
+                matching_learner,
+            )
+        )
+    total = session.scalar(select(func.count(Payment.id)).where(*filters)) or 0
+    payments = session.scalars(
+        select(Payment)
+        .where(*filters)
+        .order_by(Payment.received_at.desc(), Payment.id.desc())
+        .limit(page_size)
+        .offset((page - 1) * page_size)
+    ).all()
+    return PaymentRegisterPage(
+        items=_payment_summaries(session, payments),
+        total=total,
+        page=page,
+        page_size=page_size,
+        summary=PaymentRegisterSummary(
+            receipts=summary_row[0],
+            corrections=summary_row[1],
+            net_collected=summary_row[2],
+        ),
+    )
 
 
 def _resolved_allocations(

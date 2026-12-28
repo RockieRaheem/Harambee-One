@@ -1110,6 +1110,13 @@ class Payment(Base):
             name="ck_payments_amount_direction",
         ),
         Index("ix_payments_school_received", "school_id", "received_at"),
+        Index(
+            "ix_payments_school_period_received_id",
+            "school_id",
+            "period_id",
+            "received_at",
+            "id",
+        ),
         Index("ix_payments_original", "original_payment_id"),
     )
 

@@ -30,6 +30,14 @@ redeployed; verify the deployed build separately before demonstrating it.
 
 ### Verification history
 
+- On 2026-12-29, bursar dashboard totals and the receipt register were aligned
+  with the school ledger: learner credits no longer hide other learners' debt,
+  posted activity is not mislabeled as reconciled, and receipt search,
+  pagination, and summary totals cover the full selected term. Ruff, 181
+  backend tests (one opt-in skip), web lint and build, and browser-test discovery
+  passed locally. The new receipt lookup index and prior movement migration
+  still require controlled application to the hosted database; authenticated
+  isolated browser acceptance has not yet been run.
 - On 2026-12-20, Stellar testnet checkout and independent payment-proof checks
   passed 163 backend tests, including negative proof cases; Ruff, web ESLint,
   TypeScript validation, and the optimized web build passed locally. A

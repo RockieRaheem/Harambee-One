@@ -1,5 +1,6 @@
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time, timedelta
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -91,19 +92,35 @@ def overview(
     if summary is None:
         raise HTTPException(status_code=404, detail="No institution configured")
     school_id, school_name, unreconciled, suggested = summary
-    active_student_ids = set(
-        session.scalars(
-            select(Student.id)
+    active_count = (
+        session.scalar(
+            select(func.count(func.distinct(Student.id)))
             .join(Enrollment, Enrollment.student_id == Student.id)
             .where(
                 Student.school_id == school_id,
                 Student.status == "active",
                 Enrollment.period_id == period.id,
             )
-        ).all()
+        )
+        or 0
     )
     learner_totals = load_learner_financial_totals(session, period=period)
     totals = aggregate_financial_totals(learner_totals.values())
+    gross_outstanding = sum((item.outstanding for item in learner_totals.values()), Decimal("0"))
+    accounts_owing = sum(item.outstanding > 0 for item in learner_totals.values())
+    today = datetime.now(UTC).date()
+    first_day = today - timedelta(days=6)
+    daily_rows = session.execute(
+        select(func.date(Payment.received_at), func.coalesce(func.sum(Payment.amount), 0))
+        .where(
+            Payment.school_id == school_id,
+            Payment.period_id == period.id,
+            Payment.received_at >= datetime.combine(first_day, time.min, tzinfo=UTC),
+            Payment.received_at < datetime.combine(today + timedelta(days=1), time.min, tzinfo=UTC),
+        )
+        .group_by(func.date(Payment.received_at))
+    ).all()
+    by_day = {str(day): Decimal(amount) for day, amount in daily_rows}
     recent_payments = session.scalars(
         select(Payment)
         .where(Payment.school_id == school_id, Payment.period_id == period.id)
@@ -137,9 +154,9 @@ def overview(
                     f"{payment.transaction_type.replace('_', ' ').title()} · "
                     f"{payment.channel.replace('_', ' ').title()}"
                 ),
-                "amount": float(payment.amount),
+                "amount": str(payment.amount),
                 "currency": "UGX",
-                "status": "RECONCILED",
+                "status": "POSTED",
             }
         )
     return {
@@ -151,19 +168,21 @@ def overview(
         },
         "generatedAt": datetime.now(UTC).isoformat(),
         "metrics": {
-            "billed": float(totals.net_assessed),
-            "collected": float(totals.net_collected),
-            "outstanding": float(totals.outstanding),
-            "activeLearners": len(active_student_ids),
-            "accountsInArrears": sum(
-                1
-                for student_id in active_student_ids
-                if learner_totals.get(student_id) and learner_totals[student_id].outstanding > 0
-            ),
+            "billed": str(totals.net_assessed),
+            "collected": str(totals.net_collected),
+            "outstanding": str(gross_outstanding),
+            "activeLearners": active_count,
+            "accountsInArrears": accounts_owing,
             "unreconciledCount": unreconciled,
             "suggestedMatches": suggested,
         },
-        "weeklyCollections": [0, 0, 0, 0, 0, 0, float(totals.net_collected)],
+        "dailyCollections": [
+            {
+                "date": (first_day + timedelta(days=offset)).isoformat(),
+                "amount": str(by_day.get((first_day + timedelta(days=offset)).isoformat(), 0)),
+            }
+            for offset in range(7)
+        ],
         "activity": activity,
         "attention": [],
     }

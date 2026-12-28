@@ -8,9 +8,9 @@ export type DashboardActivity = {
   learner: string;
   learnerRef: string;
   description: string;
-  amount: number;
+  amount: string;
   currency: 'UGX';
-  status: 'RECONCILED' | 'MATCH_SUGGESTED' | 'SETTLED' | 'UNMATCHED';
+  status: 'POSTED';
 };
 
 export type DashboardOverview = {
@@ -18,8 +18,8 @@ export type DashboardOverview = {
   school: { id: string; name: string };
   period: { id: string; label: string };
   generatedAt: string;
-  metrics: { billed: number; collected: number; outstanding: number; activeLearners: number; accountsInArrears: number; unreconciledCount: number; suggestedMatches: number };
-  weeklyCollections: number[];
+  metrics: { billed: string; collected: string; outstanding: string; activeLearners: number; accountsInArrears: number; unreconciledCount: number; suggestedMatches: number };
+  dailyCollections: { date: string; amount: string }[];
   activity: DashboardActivity[];
   attention: { id: string; kind: string; title: string; detail: string; occurredAt: string }[];
 };

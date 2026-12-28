@@ -473,11 +473,11 @@ def test_statement_recalculates_running_balance_and_preserves_context(account_wo
         f"/api/v1/reports/collections?{query}&start_date=2027-05-01&end_date=2027-08-31"
     ).json()
     dashboard = client.get(f"/api/v1/dashboard?{query}").json()["metrics"]
-    assert report["billed"] == dashboard["billed"] == 215.0
-    assert report["collected"] == dashboard["collected"] == 100.0
+    assert Decimal(str(report["billed"])) == Decimal(dashboard["billed"]) == Decimal("215")
+    assert Decimal(str(report["collected"])) == Decimal(dashboard["collected"]) == Decimal("100")
     assert report["period_activity"] == Decimal(statement["summary"]["period_activity"])
     assert report["outstanding"] == Decimal(statement["summary"]["closing_balance"])
-    assert dashboard["outstanding"] == report["outstanding"]
+    assert Decimal(dashboard["outstanding"]) == Decimal(str(report["outstanding"]))
     assert dashboard["accountsInArrears"] == 1
     receipt_response = client.get(f"/api/v1/payments/{ids['payment']}/receipt")
     assert receipt_response.status_code == 200, receipt_response.text

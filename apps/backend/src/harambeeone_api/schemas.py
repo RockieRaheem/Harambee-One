@@ -787,6 +787,20 @@ class PaymentSummary(BaseModel):
     received_at: str
 
 
+class PaymentRegisterSummary(BaseModel):
+    receipts: int
+    corrections: int
+    net_collected: Decimal
+
+
+class PaymentRegisterPage(BaseModel):
+    items: list[PaymentSummary]
+    total: int
+    page: int
+    page_size: int
+    summary: PaymentRegisterSummary
+
+
 class ReceiptDetail(PaymentSummary):
     school_name: str
     school_district: str | None

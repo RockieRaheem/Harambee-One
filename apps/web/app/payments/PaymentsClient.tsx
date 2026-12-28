@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Banknote, CheckCircle2, CircleDollarSign, LoaderCircle, Plus, ReceiptText, Search, Settings2, ShieldAlert, Undo2, WalletCards, X } from 'lucide-react';
 import { FilterSearch, MetricCard, PageHeader, RegisterFilters, SectionHeader, Status } from '@/components/ui';
@@ -19,24 +19,68 @@ type PendingFeePlan={id:string;name:string;amount:string};
 type Obligations={student_id:string;fees:{label:string;billed:string;paid:string;outstanding:string};requirements:Requirement[];pending_fee_plans:PendingFeePlan[];account_balance:string;account_credit:string;unallocated_credit:string;balance_carry_required:boolean};
 type Channel={id:string;code:string;label:string;channel_type:string;requires_reference:boolean;is_active:boolean};
 
+type RegisterPage={items:Payment[];total:number;page:number;page_size:number;summary:{receipts:number;corrections:number;net_collected:string}};
+
 export default function PaymentsClient(){
   const router=useRouter();
   const [school,setSchool]=useState<School|null>(null),[period,setPeriod]=useState<AcademicPeriod|null>(null);
-  const [payments,setPayments]=useState<Payment[]>([]),[channels,setChannels]=useState<Channel[]>([]);
-  const [loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState('');
-  const [query,setQuery]=useState(''),[channelFilter,setChannelFilter]=useState('all'),[typeFilter,setTypeFilter]=useState('all');
+  const [register,setRegister]=useState<RegisterPage|null>(null),[channels,setChannels]=useState<Channel[]>([]);
+  const [loading,setLoading]=useState(true),[registerLoading,setRegisterLoading]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+  const [query,setQuery]=useState(''),[search,setSearch]=useState(''),[channelFilter,setChannelFilter]=useState('all'),[typeFilter,setTypeFilter]=useState('all'),[page,setPage]=useState(1);
   const [deskOpen,setDeskOpen]=useState(false),[channelOpen,setChannelOpen]=useState(false),[correction,setCorrection]=useState<Payment|null>(null);
-  const load=useCallback(async(id:string,periodId:string)=>{const [paymentResponse,channelResponse]=await Promise.all([fetch(`${API}/api/v1/payments?school_id=${id}&period_id=${periodId}`),fetch(`${API}/api/v1/payment-channels?school_id=${id}`)]);const paymentBody=await safeBody(paymentResponse),channelBody=await safeBody(channelResponse);if(!paymentResponse.ok||!channelResponse.ok)throw new Error(apiError(paymentBody??channelBody,'Payment register could not be loaded.'));setPayments(paymentBody as Payment[]);setChannels((channelBody as Channel[]).filter(item=>item.is_active));},[]);
-  useEffect(()=>{Promise.all([getPrimarySchool(),getSelectedPeriod()]).then(async([item,selected])=>{setSchool(item);setPeriod(selected);await load(item.id,selected.id);}).catch(reason=>setError(reason instanceof Error?reason.message:'Payment register could not be loaded.')).finally(()=>setLoading(false));},[load]);
-  const visible=useMemo(()=>{const term=query.trim().toLowerCase();return payments.filter(item=>(!term||`${item.receipt_no} ${item.external_reference} ${item.student_name} ${item.admission_no} ${item.purpose}`.toLowerCase().includes(term))&&(channelFilter==='all'||item.channel===channelFilter)&&(typeFilter==='all'||item.transaction_type===typeFilter));},[channelFilter,payments,query,typeFilter]);
-  const net=payments.reduce((sum,item)=>sum+Number(item.amount),0),receipts=payments.filter(item=>item.transaction_type==='receipt').length,corrections=payments.filter(item=>item.transaction_type!=='receipt').length;
-  async function refreshed(message:string){setNotice(message);if(school&&period){try{await load(school.id,period.id);}catch{setError(`${message} The register could not refresh; reload the page before recording another payment.`);}}}
-  if(loading)return <div className="page-state"><LoaderCircle className="spin"/><h1>Opening payment desk</h1><p>Loading learners, obligations, channels and receipt controls…</p></div>;
-  return <><PageHeader eyebrow="Finance · Controlled collections" title="Payment desk" description="Find the learner first, review every open obligation, allocate one source transaction, and issue a sequential official receipt." actions={<><button className="btn" onClick={()=>setChannelOpen(true)}><Settings2 size={16}/>Channels</button><button className="btn primary" disabled={!school||!period} onClick={()=>setDeskOpen(true)}><Banknote size={16}/>Record payment</button></>}/>{error&&<div className="form-error page-error" role="alert">{error}<button onClick={()=>setError('')} aria-label="Dismiss"><X size={15}/></button></div>}{notice&&<div className="success-banner" role="status"><CheckCircle2 size={16}/>{notice}<button onClick={()=>setNotice('')} aria-label="Dismiss"><X size={15}/></button></div>}
-    <section className="metric-grid"><MetricCard icon={ReceiptText} label="Official receipts" value={String(receipts)} note="Sequential school references" tone="blue"/><MetricCard icon={CircleDollarSign} label="Net collections" value={money(net)} note="Receipts less corrections" tone="green"/><MetricCard icon={WalletCards} label="Active channels" value={String(channels.length)} note="School-controlled methods" tone="amber"/><MetricCard icon={Undo2} label="Corrections" value={String(corrections)} note="Reversals and refunds preserved"/></section>
-    <section className="panel"><SectionHeader title="Receipt register" subtitle="Every source payment and correction remains traceable"/><RegisterFilters shown={visible.length} total={payments.length} active={Boolean(query||channelFilter!=='all'||typeFilter!=='all')} onReset={()=>{setQuery('');setChannelFilter('all');setTypeFilter('all');}}><FilterSearch value={query} onChange={setQuery} placeholder="Search receipt, learner, reference or purpose"/><select className="select-control" aria-label="Payment channel" value={channelFilter} onChange={event=>setChannelFilter(event.target.value)}><option value="all">All channels</option>{channels.map(item=><option value={item.code} key={item.id}>{item.label}</option>)}</select><select className="select-control" aria-label="Transaction type" value={typeFilter} onChange={event=>setTypeFilter(event.target.value)}><option value="all">Receipts and corrections</option><option value="receipt">Receipts only</option><option value="refund">Refunds</option><option value="reversal">Reversals</option></select></RegisterFilters><div className="table-wrap"><table className="data-table payment-register"><thead><tr><th>Receipt</th><th>Learner</th><th>Allocation</th><th>Channel</th><th>Amount</th><th>Status</th><th>Actions</th></tr></thead><tbody>{visible.map(item=><tr key={item.id}><td className="entity"><Link className="text-button" href={`/payments/${item.id}/receipt`}><strong>{item.receipt_no}</strong></Link><small>{item.external_reference}</small></td><td className="entity"><strong>{item.student_name}</strong><small>{item.admission_no}</small></td><td className="entity"><strong>{item.purpose}</strong><small>{item.allocations.map(allocation=>allocation.purpose).join(' · ')}</small></td><td>{item.channel.replaceAll('_',' ')}</td><td className={`amount ${Number(item.amount)<0?'negative':''}`}>{money(item.amount)}</td><td><Status tone={item.transaction_type==='receipt'?'success':'warning'}>{item.status.replaceAll('_',' ')}</Status></td><td><div className="row-actions"><Link className="text-button" href={`/payments/${item.id}/receipt`}>Receipt</Link>{item.transaction_type==='receipt'&&!['reversed','refunded'].includes(item.status)&&<button className="text-button danger" onClick={()=>setCorrection(item)}>Correct</button>}</div></td></tr>)}{!visible.length&&<tr><td colSpan={7}><div className="empty-register"><WalletCards/><strong>{payments.length?'No receipts match these filters':'No collections recorded'}</strong><span>{payments.length?'Reset or change the register filters.':'Use Record payment to issue the first controlled receipt.'}</span></div></td></tr>}</tbody></table></div></section>
+  const registerRequest=useRef(0);
+  const loadChannels=useCallback(async(id:string)=>{
+    const response=await fetch(`${API}/api/v1/payment-channels?school_id=${id}`);
+    const body=await safeBody(response);
+    if(!response.ok)throw new Error(apiError(body,'Payment channels could not be loaded.'));
+    setChannels((body as Channel[]).filter(item=>item.is_active));
+  },[]);
+  const loadRegister=useCallback(async(id:string,periodId:string,term:string,channelCode:string,kind:string,pageNumber:number)=>{
+    const request=++registerRequest.current;setRegisterLoading(true);setError('');
+    const params=new URLSearchParams({school_id:id,period_id:periodId,page:String(pageNumber),page_size:'25'});
+    if(term)params.set('q',term);
+    if(channelCode!=='all')params.set('channel',channelCode);
+    if(kind!=='all')params.set('transaction_type',kind);
+    try{
+      const response=await fetch(`${API}/api/v1/payments/register?${params.toString()}`,{cache:'no-store'});
+      const body=await safeBody(response);
+      if(!response.ok)throw new Error(apiError(body,'Receipt register could not be loaded.'));
+      if(request===registerRequest.current)setRegister(body as RegisterPage);
+    }catch(reason){if(request===registerRequest.current)setError(reason instanceof Error?reason.message:'Receipt register could not be loaded.');}
+    finally{if(request===registerRequest.current)setRegisterLoading(false);}
+  },[]);
+  useEffect(()=>{let mounted=true;Promise.all([getPrimarySchool(),getSelectedPeriod()]).then(async([item,selected])=>{
+    if(!mounted)return;setSchool(item);setPeriod(selected);await loadChannels(item.id);
+  }).catch(reason=>{if(mounted)setError(reason instanceof Error?reason.message:'Payment desk could not be loaded.');}).finally(()=>{if(mounted)setLoading(false);});return()=>{mounted=false;};},[loadChannels]);
+  useEffect(()=>{const timer=setTimeout(()=>{setSearch(query.trim());setPage(1);},300);return()=>clearTimeout(timer);},[query]);
+  useEffect(()=>{if(school&&period)void loadRegister(school.id,period.id,search,channelFilter,typeFilter,page);},[school,period,search,channelFilter,typeFilter,page,loadRegister]);
+  async function refreshed(message:string){setNotice(message);if(school&&period)await loadRegister(school.id,period.id,search,channelFilter,typeFilter,page);}
+  const totalPages=Math.max(1,Math.ceil((register?.total??0)/25));
+  if(loading||(!register&&registerLoading))return <div className="page-state"><LoaderCircle className="spin"/><h1>Opening payment desk</h1><p>Loading authorised school context, channels and full-term receipt totals…</p></div>;
+  if(!register&&error)return <div className="page-state"><Banknote/><h1>Payment register unavailable</h1><p>{error}</p><button className="btn primary" onClick={()=>{if(school&&period)void loadRegister(school.id,period.id,search,channelFilter,typeFilter,page);else window.location.reload();}}>Try again</button></div>;
+  return <><PageHeader eyebrow="Finance · Controlled collections" title="Payment desk" description="Review learner obligations, post one source transaction, and issue a sequential official receipt." actions={<><button className="btn" disabled={!school} onClick={()=>setChannelOpen(true)}><Settings2 size={16}/>Channels</button><button className="btn primary" disabled={!school||!period} onClick={()=>setDeskOpen(true)}><Banknote size={16}/>Record payment</button></>}/>
+    {error&&<div className="form-error page-error" role="alert">{error}<button onClick={()=>{if(school&&period)void loadRegister(school.id,period.id,search,channelFilter,typeFilter,page);else setError('');}}>Try again</button></div>}
+    {notice&&<div className="success-banner" role="status"><CheckCircle2 size={16}/>{notice}<button onClick={()=>setNotice('')} aria-label="Dismiss"><X size={15}/></button></div>}
+    <section className="metric-grid">
+      <MetricCard icon={ReceiptText} label="Official receipts" value={String(register?.summary.receipts??0)} note="All receipts in this term" tone="blue"/>
+      <MetricCard icon={CircleDollarSign} label="Net collections" value={money(register?.summary.net_collected??'0')} note="All term receipts less corrections" tone="green"/>
+      <MetricCard icon={WalletCards} label="Active channels" value={String(channels.length)} note="School-controlled methods" tone="amber"/>
+      <MetricCard icon={Undo2} label="Corrections" value={String(register?.summary.corrections??0)} note="All term refunds and reversals"/>
+    </section>
+    <section className="panel"><SectionHeader title="Receipt register" subtitle="Search every receipt in this term, including corrections and older transactions"/>
+      <RegisterFilters shown={registerLoading?0:register?.items.length??0} total={register?.total??0} active={Boolean(query||channelFilter!=='all'||typeFilter!=='all')} onReset={()=>{setQuery('');setSearch('');setChannelFilter('all');setTypeFilter('all');setPage(1);}}>
+        <FilterSearch value={query} onChange={value=>setQuery(value.slice(0,100))} placeholder="Search receipt, learner or reference"/>
+        <select className="select-control" aria-label="Payment channel" value={channelFilter} onChange={event=>{setChannelFilter(event.target.value);setPage(1);}}><option value="all">All channels</option>{channels.map(item=><option value={item.code} key={item.id}>{item.label}</option>)}</select>
+        <select className="select-control" aria-label="Transaction type" value={typeFilter} onChange={event=>{setTypeFilter(event.target.value);setPage(1);}}><option value="all">Receipts and corrections</option><option value="receipt">Receipts only</option><option value="refund">Refunds</option><option value="reversal">Reversals</option></select>
+      </RegisterFilters>
+      <div className="table-wrap"><table className="data-table payment-register"><thead><tr><th>Receipt</th><th>Learner</th><th>Allocation</th><th>Channel</th><th>Amount</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+        {registerLoading?<tr><td colSpan={7}>Loading receipts…</td></tr>:register?.items.map(item=><tr key={item.id}><td className="entity"><Link className="text-button" href={`/payments/${item.id}/receipt`}><strong>{item.receipt_no}</strong></Link><small>{item.external_reference}</small></td><td className="entity"><strong>{item.student_name}</strong><small>{item.admission_no}</small></td><td className="entity"><strong>{item.purpose}</strong><small>{item.allocations.map(allocation=>allocation.purpose).join(' · ')}</small></td><td>{item.channel.replaceAll('_',' ')}</td><td className={`amount ${Number(item.amount)<0?'negative':''}`}>{money(item.amount)}</td><td><Status tone={item.transaction_type==='receipt'?'success':'warning'}>{item.status==='reconciled'?'Posted':item.status.replaceAll('_',' ')}</Status></td><td><div className="row-actions"><Link className="text-button" href={`/payments/${item.id}/receipt`}>Receipt</Link>{item.transaction_type==='receipt'&&!['reversed','refunded'].includes(item.status)&&<button className="text-button danger" onClick={()=>setCorrection(item)}>Correct</button>}</div></td></tr>)}
+        {!registerLoading&&register?.items.length===0&&<tr><td colSpan={7}><div className="empty-register"><WalletCards/><strong>{register.total?'No receipts on this page':'No matching receipts'}</strong><span>{register.total?'Return to an earlier page.':'Change the filters or record a new payment.'}</span></div></td></tr>}
+      </tbody></table></div>
+      <div className="register-pagination" aria-label="Receipt pages"><span>Page {page} of {totalPages} · {register?.total??0} matching records</span><button type="button" className="btn" disabled={registerLoading||page<=1} onClick={()=>setPage(current=>current-1)}>Previous</button><button type="button" className="btn" disabled={registerLoading||page>=totalPages} onClick={()=>setPage(current=>current+1)}>Next</button></div>
+    </section>
     {deskOpen&&school&&period&&<PaymentDesk school={school} period={period} channels={channels} onClose={()=>setDeskOpen(false)} onSaved={item=>{setDeskOpen(false);void refreshed(`Payment posted. Official receipt ${item.receipt_no} is ready.`);router.push(`/payments/${item.id}/receipt`);}}/>}
-    {channelOpen&&school&&period&&<ChannelManager school={school} channels={channels} onClose={()=>setChannelOpen(false)} onChanged={async()=>{await load(school.id,period.id);}}/>}
+    {channelOpen&&school&&<ChannelManager school={school} channels={channels} onClose={()=>setChannelOpen(false)} onChanged={()=>loadChannels(school.id)}/>}
     {correction&&<CorrectionModal payment={correction} onClose={()=>setCorrection(null)} onSaved={item=>{setCorrection(null);void refreshed(`${item.transaction_type==='refund'?'Refund':'Reversal'} posted as ${item.receipt_no}.`);router.push(`/payments/${item.id}/receipt`);}}/>}
   </>;
 }
