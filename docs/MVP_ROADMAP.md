@@ -37,6 +37,8 @@ Money must use exact decimal values. Posted financial history must be corrected 
 
 2026-12-29 learner-profile incident: the configured runtime database lacked the reviewed-placement evidence table required by owner/bursar profile reads while Alembic was at `a0c4e8f9d217`. Applied the two additive, reviewed migrations through `a6f2e9c41d83`; runtime inspection confirms the table and receipt lookup index, and a read-only placement query succeeds. The focused learner-profile and billing regressions pass (19 tests), and the public hosted API readiness endpoint returns HTTP 200. No learner balance or receipt rows were rewritten. A signed-in browser retry is still needed because no test-user access token is configured.
 
+2026-12-29 learner-account usability refinement: the selected-term activity register now has inclusive local-date, category and text filters with a clear reset and invalid-range state. Filtered rows retain their original running balances; summary and CSV remain explicitly full-period, while print shows the visible rows. Responsive statement, guardian and audit-evidence styles wrap long references and contact details, and secondary data-safeguard panels are grouped behind an accessible disclosure. Web lint, TypeScript validation and the optimized 55-route production build passed locally. Signed-in desktop/mobile visual acceptance remains outstanding; no finance API, ledger or database rows changed.
+
 ## Target bursar workflow
 
 ```text

@@ -8,6 +8,7 @@ import LearnerLegalHolds from './LearnerLegalHolds';
 import LearnerRetentionReview from './LearnerRetentionReview';
 import ProfileActions from './ProfileActions';
 import ProfileEditor from './ProfileEditor';
+import './learner-profile.css';
 
 type Guardian = {
   id: string;
@@ -53,7 +54,7 @@ export default async function StudentProfilePage({ params }: { params: Promise<{
   }
   const profile = await response.json();
   const name = [profile.first_name, profile.middle_name, profile.last_name].filter(Boolean).join(' ');
-  return <>
+  return <div className="learner-profile">
     <PageHeader
       eyebrow="Bursar · Learner account"
       title={name}
@@ -68,7 +69,7 @@ export default async function StudentProfilePage({ params }: { params: Promise<{
       This view is limited to the minimum learner and financial details required for your role. Restricted identity, safeguarding and guardian-contact fields are not sent to your browser.
     </div>}
     <LearnerAccount studentId={id} />
-    {profile.access.can_manage_learner && (profile.placement_changes ?? []).length > 0 && <section className="panel">
+    {profile.access.can_manage_learner && (profile.placement_changes ?? []).length > 0 && <section className="panel learner-profile-panel">
       <SectionHeader title="Placement history" subtitle="Reviewed class and stream changes. Charges and payments remain on the learner account after a move." />
       <div className="attention-list">
         {(profile.placement_changes as PlacementChange[]).map(change => <div className="attention-item" key={change.id}>
@@ -80,9 +81,7 @@ export default async function StudentProfilePage({ params }: { params: Promise<{
         </div>)}
       </div>
     </section>}
-    {profile.access.can_manage_learner && <LearnerLegalHolds studentId={id} />}
-    {profile.access.can_manage_learner && <LearnerRetentionReview studentId={id} admissionNo={profile.admission_no} anonymizedAt={profile.anonymized_at} />}
-    <section className="panel guardian-register">
+    <section className="panel guardian-register learner-profile-panel">
       <SectionHeader title="Guardians" subtitle={profile.access.can_manage_guardian_access ? "Authorized family contacts; access can be withdrawn immediately with permanent evidence." : "Only the minimum guardian context required for your role is displayed."} />
       <div className="attention-list">
         {profile.guardians.map((guardian: Guardian) => <div className="attention-item" key={guardian.id}>
@@ -98,7 +97,11 @@ export default async function StudentProfilePage({ params }: { params: Promise<{
         </div>)}
       </div>
     </section>
-    {profile.access.can_view_access_evidence && <section className="panel">
+    {(profile.access.can_manage_learner || profile.access.can_view_access_evidence) && <details className="learner-admin-details">
+      <summary><span><strong>Data safeguards and access history</strong><small>Legal holds, retention review and profile-access evidence</small></span><span aria-hidden="true">Show details</span></summary>
+      {profile.access.can_manage_learner && <LearnerLegalHolds studentId={id} />}
+      {profile.access.can_manage_learner && <LearnerRetentionReview studentId={id} admissionNo={profile.admission_no} anonymizedAt={profile.anonymized_at} />}
+      {profile.access.can_view_access_evidence && <section className="panel learner-profile-panel">
       <SectionHeader title="Sensitive-data access evidence" subtitle="The latest profile disclosures are recorded without copying learner or guardian values into the evidence log." />
       <div className="attention-list">
         {profile.sensitive_access_events.map((event: SensitiveAccessEvent) => <div className="attention-item" key={event.id}>
@@ -109,6 +112,7 @@ export default async function StudentProfilePage({ params }: { params: Promise<{
           </div>
         </div>)}
       </div>
-    </section>}
-  </>;
+      </section>}
+    </details>}
+  </div>;
 }

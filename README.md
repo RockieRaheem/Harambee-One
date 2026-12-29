@@ -30,6 +30,11 @@ redeployed; verify the deployed build separately before demonstrating it.
 
 ### Verification history
 
+- On 2026-12-29, the learner account gained date, category and text filters,
+  clearer full-period totals/export labeling, wrap-safe responsive activity
+  rows, and a simpler guardian-first layout with secondary safeguards grouped
+  separately. Web lint, TypeScript and the 55-route production build pass locally. A
+  signed-in visual check on desktop and mobile is still needed.
 - On 2026-12-29, a learner-account load failure was traced to the configured
   database lagging behind the application's migrations. The two additive
   migrations were applied through `a6f2e9c41d83`; the runtime placement
