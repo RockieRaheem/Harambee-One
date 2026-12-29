@@ -47,6 +47,7 @@ from harambeeone_api.models import (
     LearnerIdentity,
     LearnerPlacementChange,
     LearnerProfileCorrection,
+    LearnerRolloverLine,
     LedgerEntry,
     Payment,
     PaymentAllocation,
@@ -66,6 +67,8 @@ from harambeeone_api.models import (
 from harambeeone_api.periods import resolve_period
 from harambeeone_api.schemas import (
     BulkStudentImport,
+    ClassRoster,
+    ClassRosterLearner,
     ClassSummary,
     ClassTemplateApply,
     ClassWrite,
@@ -279,6 +282,14 @@ def list_classes(
         .order_by(AcademicClass.sort_order)
         .options(selectinload(AcademicClass.streams))
     ).all()
+    rollover_targets = set(
+        session.scalars(
+            select(LearnerRolloverLine.target_class_id).where(
+                LearnerRolloverLine.school_id == school_id,
+                LearnerRolloverLine.target_class_id.is_not(None),
+            )
+        ).all()
+    )
     return [
         _class_summary(
             academic_class,
@@ -287,6 +298,7 @@ def list_classes(
             published_fee_count=published_fee_count,
             draft_requirement_count=draft_requirement_count,
             published_requirement_count=published_requirement_count,
+            has_rollover_history=academic_class.id in rollover_targets,
         )
         for (
             academic_class,
@@ -431,6 +443,50 @@ def apply_class_template(
     return [_class_summary(academic_class, 0) for academic_class in created]
 
 
+@router.get("/classes/{class_id}/roster", response_model=ClassRoster)
+def get_class_roster(
+    class_id: uuid.UUID,
+    period_id: uuid.UUID,
+    session: Session = Depends(get_session),
+    context: SchoolContext = Depends(require_permission("students:read")),
+) -> ClassRoster:
+    academic_class = session.scalar(
+        select(AcademicClass.id).where(
+            AcademicClass.id == class_id,
+            AcademicClass.school_id == context.school_id,
+        )
+    )
+    if academic_class is None:
+        raise HTTPException(status_code=404, detail="Class not found")
+    period = resolve_period(session, school_id=context.school_id, period_id=period_id)
+    rows = session.execute(
+        select(Student, Person, Stream.name)
+        .join(Enrollment, Enrollment.student_id == Student.id)
+        .join(Person, Person.id == Student.person_id)
+        .outerjoin(Stream, Stream.id == Enrollment.stream_id)
+        .where(
+            Student.school_id == context.school_id,
+            Student.anonymized_at.is_(None),
+            Enrollment.class_id == class_id,
+            Enrollment.period_id == period.id,
+        )
+        .order_by(Person.last_name, Person.first_name, Student.admission_no)
+    ).all()
+    items = [
+        ClassRosterLearner(
+            id=student.id,
+            admission_no=student.admission_no,
+            full_name=" ".join(
+                filter(None, [person.first_name, person.middle_name, person.last_name])
+            ),
+            status=student.status,
+            stream_name=stream_name,
+        )
+        for student, person, stream_name in rows
+    ]
+    return ClassRoster(items=items, total=len(items))
+
+
 @router.put("/classes/{class_id}", response_model=ClassSummary)
 def update_class(
     class_id: uuid.UUID,
@@ -526,6 +582,16 @@ def delete_class(
                 f"{'s' if enrollment_count != 1 else ''}. Keep it for audit history or rename it."
             ),
         )
+    if session.scalar(
+        select(LearnerRolloverLine.id).where(
+            LearnerRolloverLine.school_id == context.school_id,
+            LearnerRolloverLine.target_class_id == class_id,
+        )
+    ) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="This class is referenced by a reviewed term rollover and cannot be deleted.",
+        )
     fee_plans = session.scalars(
         select(FeeStructure)
         .where(FeeStructure.class_id == class_id)
@@ -597,7 +663,14 @@ def delete_class(
         )
     )
     session.delete(academic_class)
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError as error:
+        session.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="This class has linked historical records and cannot be deleted.",
+        ) from error
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -609,6 +682,7 @@ def _class_summary(
     published_fee_count: int = 0,
     draft_requirement_count: int = 0,
     published_requirement_count: int = 0,
+    has_rollover_history: bool = False,
 ) -> ClassSummary:
     delete_blocker = None
     if student_count:
@@ -617,6 +691,8 @@ def _class_summary(
         delete_blocker = "Published financial history must be preserved"
     elif published_requirement_count:
         delete_blocker = "Published requirement history must be preserved"
+    elif has_rollover_history:
+        delete_blocker = "Reviewed term rollover history must be preserved"
     return ClassSummary(
         id=academic_class.id,
         name=academic_class.name,

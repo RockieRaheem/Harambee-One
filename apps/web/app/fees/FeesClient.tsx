@@ -46,7 +46,8 @@ export default function FeesClient() {
     ]);
     if(responses.some(response=>!response.ok)) throw new Error('Billing workspace could not be loaded.');
     const [categoryRows,planRows,classRows,studentRows,adjustmentRows,previewRow,requirementRows]=await Promise.all(responses.map(response=>response.json()));
-    setCategories(categoryRows);setPlans(planRows);setGroups(classRows);setStudents(studentRows.items);setAdjustments(adjustmentRows);setPreview(previewRow);setRequirements(requirementRows);setClassId(current=>current||classRows[0]?.id||'');setIdempotencyKey(crypto.randomUUID());
+    const requestedClass = new URLSearchParams(window.location.search).get('class');
+    setCategories(categoryRows);setPlans(planRows);setGroups(classRows);setStudents(studentRows.items);setAdjustments(adjustmentRows);setPreview(previewRow);setRequirements(requirementRows);setClassId(current=>current||classRows.find((group:Group)=>group.id===requestedClass)?.id||classRows[0]?.id||'');setIdempotencyKey(crypto.randomUUID());
   },[]);
 
   useEffect(()=>{Promise.all([getPrimarySchool(),getSelectedPeriod()]).then(([currentSchool,currentPeriod])=>{setSchool(currentSchool);setPeriod(currentPeriod);return load(currentSchool.id,currentPeriod.id)}).catch(reason=>setError(reason instanceof Error?reason.message:'Billing workspace is unavailable.')).finally(()=>setLoading(false))},[load]);

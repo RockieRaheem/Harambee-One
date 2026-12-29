@@ -178,6 +178,16 @@ Verification evidence:
 - Ruff passes and all 60 backend tests pass, including onboarding boundaries, draft cleanup, and learner-history protection.
 - Web lint and the optimized 38-route Next.js production build pass.
 
+Class-workspace follow-up (verified 29 December 2026): Each class card opens a
+selected-term roster with stream and learner search, learner-account links, and
+shortcuts to fees, requirements, payments, transfers, and rollover review.
+Edit and delete are behind a three-dot menu; deletion requires a second
+confirmation and only succeeds for classes without learner placements,
+published history, or reviewed rollover targets. The roster endpoint is
+school-scoped, requires learner-read permission, and returns no guardian or
+financial fields. The class, period, and authorization regression set passes
+(47 tests), as do Ruff, web lint, and the optimized Next.js build.
+
 ### Priority refinement - multi-unit access and learner mobility
 
 Status: **COMPLETE**

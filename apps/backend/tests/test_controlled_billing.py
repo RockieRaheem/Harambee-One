@@ -335,6 +335,79 @@ def test_class_with_learner_history_cannot_be_deleted(billing_workspace) -> None
     assert "historical learner placement" in removed.json()["detail"]
 
 
+def test_class_edit_preserves_existing_learner_stream_placements(billing_workspace) -> None:
+    engine, _user_id, ids, client = billing_workspace
+    response = client.put(
+        f"/api/v1/classes/{ids['primary']}",
+        json={
+            "name": "Primary Seven Candidates",
+            "level": "primary",
+            "canonical_code": "P7",
+            "sort_order": 7,
+            "streams": ["East", "West", "North"],
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["name"] == "Primary Seven Candidates"
+    assert {row["name"] for row in response.json()["streams"]} == {
+        "East", "West", "North"
+    }
+    with Session(engine) as session:
+        enrollment = session.scalar(
+            select(Enrollment).where(Enrollment.student_id == ids["learners"][0])
+        )
+        assert enrollment is not None
+        assert enrollment.stream_id == ids["east"]
+
+
+def test_class_roster_is_term_scoped_and_includes_inactive_placements(billing_workspace) -> None:
+    engine, _user_id, ids, client = billing_workspace
+    with Session(engine) as session:
+        learner = session.get(Student, ids["learners"][0])
+        assert learner is not None
+        learner.status = "withdrawn"
+        original_period = session.get(AcademicPeriod, ids["period"])
+        assert original_period is not None
+        next_period = AcademicPeriod(
+            academic_year_id=original_period.academic_year_id,
+            school_id=ids["school"],
+            name="Term 2",
+            sequence=2,
+            opening_date=date(2027, 5, 1),
+            due_date=date(2027, 6, 1),
+            closing_date=date(2027, 8, 1),
+            status="draft",
+        )
+        session.add(next_period)
+        session.commit()
+        next_period_id = next_period.id
+
+    response = client.get(
+        f"/api/v1/classes/{ids['primary']}/roster?period_id={ids['period']}"
+    )
+    assert response.status_code == 200, response.text
+    roster = response.json()
+    assert roster["total"] == 2
+    assert {item["admission_no"] for item in roster["items"]} == {
+        "BILL-001", "BILL-002"
+    }
+    withdrawn = next(
+        item for item in roster["items"] if item["admission_no"] == "BILL-001"
+    )
+    assert withdrawn["status"] == "withdrawn"
+    assert not any("guardian" in item for item in roster["items"])
+
+    later = client.get(
+        f"/api/v1/classes/{ids['primary']}/roster?period_id={next_period_id}"
+    )
+    assert later.status_code == 200, later.text
+    assert later.json() == {"items": [], "total": 0}
+    missing = client.get(
+        f"/api/v1/classes/{uuid.uuid4()}/roster?period_id={ids['period']}"
+    )
+    assert missing.status_code == 404
+
+
 def test_preview_publish_is_atomic_exact_and_idempotent(billing_workspace) -> None:
     engine, _user_id, ids, client = billing_workspace
     create_plan(

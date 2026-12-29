@@ -305,6 +305,19 @@ class ClassSummary(BaseModel):
     streams: list[StreamSummary]
 
 
+class ClassRosterLearner(BaseModel):
+    id: uuid.UUID
+    admission_no: str
+    full_name: str
+    status: str
+    stream_name: str | None
+
+
+class ClassRoster(BaseModel):
+    items: list[ClassRosterLearner]
+    total: int
+
+
 class ProgrammeSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
