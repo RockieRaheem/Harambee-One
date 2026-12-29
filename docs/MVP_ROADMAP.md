@@ -31,6 +31,8 @@ Money must use exact decimal values. Posted financial history must be corrected 
 
 2026-12-29 adjustment usability refinement: bursars can edit draft learner additions, discounts, waivers and scholarships, while posted adjustments stay immutable. The server rechecks scholarship limits excluding the draft being edited, validates school/period/learner/category scope and audits edits and removals; the form restores existing values and shows errors in place. Focused tests, all 186 backend tests (one skipped), Python lint, web lint, TypeScript validation and the production web build passed. Broader record-lifecycle review remains open.
 
+2026-12-29 fee-category usability refinement: the category manager now offers edit and remove controls for unused categories, while references from fee plans or learner adjustments lock those labels in place for accurate historical reporting. Tenant-scoped APIs audit changes and deny edits or removal once referenced. Focused tests, all 187 backend tests (one skipped), Python lint, web lint, TypeScript validation and the production web build passed. Broader application record-lifecycle review remains open.
+
 ## Target bursar workflow
 
 ```text

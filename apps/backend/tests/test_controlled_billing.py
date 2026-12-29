@@ -279,6 +279,38 @@ def test_draft_fee_plan_can_be_edited_without_changing_posted_history(billing_wo
         assert saved.total_amount == Decimal("120000")
 
 
+def test_fee_category_edit_and_remove_only_when_never_referenced(billing_workspace) -> None:
+    _engine, _user_id, ids, client = billing_workspace
+    category_id = ids["category"]
+    payload = {
+        "school_id": str(ids["school"]),
+        "name": "School tuition",
+        "code": "TUIT",
+        "category_type": "tuition",
+        "is_required": True,
+        "is_recurring": True,
+        "priority": 1,
+    }
+    edited = client.put(f"/api/v1/fee-categories/{category_id}", json=payload)
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["name"] == "School tuition"
+    payload["school_id"] = str(ids["other_school"])
+    assert client.put(f"/api/v1/fee-categories/{category_id}", json=payload).status_code == 403
+    payload["school_id"] = str(ids["school"])
+    create_plan(client, ids, name="Primary fees", class_id=ids["primary"], total=100_000)
+    categories = client.get(f"/api/v1/fee-categories?school_id={ids['school']}")
+    assert categories.status_code == 200, categories.text
+    assert categories.json()[0]["in_use"] is True
+    assert client.put(f"/api/v1/fee-categories/{category_id}", json=payload).status_code == 409
+    assert client.delete(f"/api/v1/fee-categories/{category_id}").status_code == 409
+
+    payload.update({"name": "Unneeded transport", "code": "TRNS", "category_type": "transport"})
+    created = client.post("/api/v1/fee-categories", json=payload)
+    assert created.status_code == 201, created.text
+    removed = client.delete(f"/api/v1/fee-categories/{created.json()['id']}")
+    assert removed.status_code == 204, removed.text
+
+
 def test_placement_move_rejects_stale_review_without_changing_ledger(billing_workspace) -> None:
     engine, _user_id, ids, client = billing_workspace
     student_id = ids["learners"][0]

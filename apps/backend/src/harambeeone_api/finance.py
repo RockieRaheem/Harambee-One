@@ -30,6 +30,7 @@ from harambeeone_api.models import (
     ArrearsFollowUp,
     ArrearsPaymentPromise,
     AuditEvent,
+    BillingAdjustment,
     Enrollment,
     FeeCategory,
     FeeStructure,
@@ -83,11 +84,43 @@ def list_fee_categories(
     context: SchoolContext = Depends(require_permission("fees:read")),
 ):
     context.assert_school(school_id)
-    return session.scalars(
+    categories = session.scalars(
         select(FeeCategory)
         .where(FeeCategory.school_id == school_id, FeeCategory.is_active.is_(True))
         .order_by(FeeCategory.priority, FeeCategory.name)
     ).all()
+    return [
+        {
+            "id": category.id,
+            "school_id": category.school_id,
+            "name": category.name,
+            "code": category.code,
+            "category_type": category.category_type,
+            "is_required": category.is_required,
+            "is_recurring": category.is_recurring,
+            "priority": category.priority,
+            "is_active": category.is_active,
+            "in_use": _fee_category_in_use(session, category.id),
+        }
+        for category in categories
+    ]
+
+
+def _fee_category_in_use(session: Session, category_id: uuid.UUID) -> bool:
+    return (
+        session.scalar(
+            select(FeeStructureItem.id)
+            .where(FeeStructureItem.category_id == category_id)
+            .limit(1)
+        )
+        is not None
+        or session.scalar(
+            select(BillingAdjustment.id)
+            .where(BillingAdjustment.category_id == category_id)
+            .limit(1)
+        )
+        is not None
+    )
 
 
 @router.post("/fee-categories", status_code=status.HTTP_201_CREATED)
@@ -117,6 +150,94 @@ def create_fee_category(
         raise HTTPException(status_code=409, detail="Fee category code already exists") from error
     session.refresh(category)
     return category
+
+
+@router.put("/fee-categories/{category_id}")
+def update_unused_fee_category(
+    category_id: uuid.UUID,
+    payload: FeeCategoryCreate,
+    session: Session = Depends(get_session),
+    context: SchoolContext = Depends(require_permission("fees:write")),
+):
+    context.assert_school(payload.school_id)
+    category = session.scalar(
+        select(FeeCategory)
+        .where(
+            FeeCategory.id == category_id,
+            FeeCategory.school_id == context.school_id,
+            FeeCategory.is_active.is_(True),
+        )
+        .with_for_update()
+    )
+    if category is None:
+        raise HTTPException(status_code=404, detail="Fee category not found")
+    if _fee_category_in_use(session, category.id):
+        raise HTTPException(
+            status_code=409,
+            detail="This category is already used by a fee or adjustment and cannot be renamed.",
+        )
+    category.name = payload.name
+    category.code = payload.code.upper()
+    category.category_type = payload.category_type
+    category.is_required = payload.is_required
+    category.is_recurring = payload.is_recurring
+    category.priority = payload.priority
+    session.add(
+        AuditEvent(
+            school_id=context.school_id,
+            entity_type="fee_category",
+            entity_id=category.id,
+            action="updated",
+            actor=context.actor,
+            summary="Updated unused fee category",
+        )
+    )
+    try:
+        session.commit()
+    except IntegrityError as error:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="Fee category code already exists") from error
+    return category
+
+
+@router.delete("/fee-categories/{category_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_unused_fee_category(
+    category_id: uuid.UUID,
+    session: Session = Depends(get_session),
+    context: SchoolContext = Depends(require_permission("fees:write")),
+) -> Response:
+    category = session.scalar(
+        select(FeeCategory)
+        .where(
+            FeeCategory.id == category_id,
+            FeeCategory.school_id == context.school_id,
+            FeeCategory.is_active.is_(True),
+        )
+        .with_for_update()
+    )
+    if category is None:
+        raise HTTPException(status_code=404, detail="Fee category not found")
+    if _fee_category_in_use(session, category.id):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This category is already used. "
+                "Remove its draft references or keep its history."
+            ),
+        )
+    session.add(
+        AuditEvent(
+            school_id=context.school_id,
+            entity_type="fee_category",
+            entity_id=category.id,
+            action="deleted",
+            actor=context.actor,
+            summary="Deleted unused fee category",
+        )
+    )
+    session.delete(category)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/fee-plans", status_code=status.HTTP_201_CREATED)
