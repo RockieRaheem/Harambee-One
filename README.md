@@ -92,7 +92,7 @@ The active product serves the school bursar and the minimum learner, guardian, a
 - Learner registration, guardian records, import, placement, status changes, and transfers. Same-term class and stream moves require an impact review and reason, preserve posted charges, and retain movement history.
 - Flexible fee plans by class, stream, boarding status, or selected learners. Draft plans can be edited or removed before posting; published charges remain immutable and are corrected through audited learner adjustments.
 - Fixed-amount and percentage installments.
-- Monetary, physical, mandatory, optional, and candidate-specific requirements.
+- Monetary, physical, mandatory, optional, and candidate-specific requirements. Draft requirements can be edited or removed; published learner obligations retain their history.
 - Conflict-aware billing previews and atomic, idempotent publication.
 - Learner-specific additions, discounts, sponsorship credits, and waivers.
 - Chronological learner statements with running balances and CSV export.

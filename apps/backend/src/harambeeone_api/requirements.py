@@ -211,6 +211,7 @@ def list_requirements(
                 "stream_id": requirement.stream_id,
                 "boarding_status": requirement.boarding_status,
                 "selected_learner_count": len(requirement.selected_learners),
+                "student_ids": [item.student_id for item in requirement.selected_learners],
                 "classes": [
                     {"id": item.class_id, "name": item.academic_class.name}
                     for item in requirement.classes
@@ -224,6 +225,119 @@ def list_requirements(
             }
         )
     return result
+
+
+@router.put("/requirements/{requirement_id}")
+def update_draft_requirement(
+    requirement_id: uuid.UUID,
+    payload: RequirementCreate,
+    session: Session = Depends(get_session),
+    context: SchoolContext = Depends(require_permission("fees:write")),
+) -> dict:
+    context.assert_school(payload.school_id)
+    requirement = session.scalar(
+        select(Requirement)
+        .where(
+            Requirement.id == requirement_id,
+            Requirement.school_id == context.school_id,
+            Requirement.is_active.is_(True),
+        )
+        .with_for_update()
+    )
+    if requirement is None:
+        raise HTTPException(status_code=404, detail="Requirement not found")
+    period = resolve_period(
+        session, school_id=context.school_id, period_id=requirement.period_id, writable=True
+    )
+    if (
+        payload.period_id != period.id
+        or payload.academic_year != period.academic_year.year
+        or payload.term != period.sequence
+    ):
+        raise HTTPException(
+            status_code=422, detail="The requirement's academic period cannot change"
+        )
+    if payload.code != requirement.code:
+        raise HTTPException(
+            status_code=422, detail="The requirement's accounting code cannot change"
+        )
+    assignment_count = session.scalar(
+        select(func.count(StudentRequirement.id)).where(
+            StudentRequirement.requirement_id == requirement.id
+        )
+    )
+    if requirement.status != "draft" or assignment_count:
+        raise HTTPException(
+            status_code=409,
+            detail="Posted requirements cannot be edited. Use a reviewed account correction.",
+        )
+    classes = session.scalars(
+        select(AcademicClass).where(AcademicClass.id.in_(payload.class_ids))
+    ).all()
+    if len(classes) != len(payload.class_ids) or any(
+        item.school_id != context.school_id for item in classes
+    ):
+        raise HTTPException(status_code=422, detail="One or more classes are invalid")
+    stream = session.get(Stream, payload.stream_id) if payload.stream_id else None
+    if stream is not None and stream.class_id not in payload.class_ids:
+        raise HTTPException(status_code=422, detail="Stream does not belong to a target class")
+    if payload.student_ids:
+        eligible_ids = set(
+            session.scalars(
+                select(Student.id)
+                .join(Enrollment, Enrollment.student_id == Student.id)
+                .where(
+                    Student.school_id == context.school_id,
+                    Student.id.in_(payload.student_ids),
+                    Student.status == "active",
+                    Enrollment.period_id == period.id,
+                    Enrollment.class_id.in_(payload.class_ids),
+                )
+            ).all()
+        )
+        if eligible_ids != set(payload.student_ids):
+            raise HTTPException(
+                status_code=422,
+                detail="Every selected learner must be active in a target class and period",
+            )
+    previous_amount = requirement.amount
+    requirement.name = payload.name
+    requirement.requirement_type = payload.requirement_type
+    requirement.description = payload.description
+    requirement.amount = payload.amount
+    requirement.quantity = payload.quantity
+    requirement.unit = payload.unit
+    requirement.due_date = payload.due_date
+    requirement.stream_id = payload.stream_id
+    requirement.boarding_status = payload.boarding_status
+    requirement.is_mandatory = payload.is_mandatory
+    try:
+        requirement.classes.clear()
+        requirement.selected_learners.clear()
+        session.flush()
+        requirement.classes = [
+            RequirementClass(class_id=class_id) for class_id in payload.class_ids
+        ]
+        requirement.selected_learners = [
+            RequirementLearner(student_id=student_id) for student_id in payload.student_ids
+        ]
+        session.add(
+            AuditEvent(
+                school_id=context.school_id,
+                entity_type="requirement",
+                entity_id=requirement.id,
+                action="updated",
+                actor=context.actor,
+                summary=f"Draft requirement: {previous_amount} to {requirement.amount} UGX",
+            )
+        )
+        session.commit()
+    except IntegrityError as error:
+        session.rollback()
+        raise HTTPException(
+            status_code=409, detail="Requirement conflicts with existing data"
+        ) from error
+    return {"id": requirement.id, "status": "draft"}
 
 
 @router.delete("/requirements/{requirement_id}", status_code=status.HTTP_204_NO_CONTENT)

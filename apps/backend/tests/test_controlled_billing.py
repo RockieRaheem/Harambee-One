@@ -1091,6 +1091,55 @@ def test_unpublished_requirement_can_be_removed(billing_workspace) -> None:
     assert client.get(f"/api/v1/requirements?{query}").json() == []
 
 
+def test_draft_requirement_edit_is_scoped_and_cannot_rewrite_published_work(
+    billing_workspace,
+) -> None:
+    engine, _user_id, ids, client = billing_workspace
+    payload = {
+        "school_id": str(ids["school"]),
+        "period_id": str(ids["period"]),
+        "name": "Primary ream",
+        "code": "P7-REAM",
+        "requirement_type": "school_item",
+        "academic_year": 2027,
+        "term": 1,
+        "amount": 25_000,
+        "quantity": 1,
+        "unit": "ream",
+        "is_mandatory": True,
+        "class_ids": [str(ids["primary"])],
+    }
+    created = client.post("/api/v1/requirements", json=payload)
+    assert created.status_code == 201, created.text
+    requirement_id = created.json()["id"]
+    payload.update(
+        {"name": "Primary exercise books", "amount": 30_000, "quantity": 2, "unit": "book"}
+    )
+    edited = client.put(f"/api/v1/requirements/{requirement_id}", json=payload)
+    assert edited.status_code == 200, edited.text
+    listed = client.get(f"/api/v1/requirements?school_id={ids['school']}&period_id={ids['period']}")
+    assert listed.status_code == 200, listed.text
+    item = listed.json()[0]
+    assert item["name"] == "Primary exercise books"
+    assert Decimal(item["amount"]) == Decimal("30000")
+    assert Decimal(item["quantity"]) == Decimal("2")
+    assert item["student_ids"] == []
+    payload["school_id"] = str(ids["other_school"])
+    assert client.put(f"/api/v1/requirements/{requirement_id}", json=payload).status_code == 403
+    payload["school_id"] = str(ids["school"])
+    with Session(engine) as session:
+        requirement = session.get(Requirement, uuid.UUID(requirement_id))
+        assert requirement is not None
+        requirement.status = "published"
+        session.commit()
+    payload["name"] = "Unsafe rewrite"
+    assert client.put(f"/api/v1/requirements/{requirement_id}", json=payload).status_code == 409
+    with Session(engine) as session:
+        requirement = session.get(Requirement, uuid.UUID(requirement_id))
+        assert requirement is not None
+        assert requirement.name == "Primary exercise books"
+
+
 def test_auditor_cannot_publish_or_create_adjustments(billing_workspace) -> None:
     engine, user_id, ids, client = billing_workspace
     with Session(engine) as session:

@@ -32,6 +32,9 @@ type Requirement = {
   due_date: string | null;
   is_mandatory: boolean;
   status: 'draft' | 'published';
+  stream_id: string | null;
+  boarding_status: string | null;
+  student_ids: string[];
   selected_learner_count: number;
   classes: { id: string; name: string }[];
   assigned_count: number;
@@ -79,6 +82,7 @@ export default function RequirementsClient() {
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [selectedId, setSelectedId] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingRequirement, setEditingRequirement] = useState<Requirement | null>(null);
   const [requirementType, setRequirementType] = useState<Requirement['requirement_type']>('school_item');
   const [mandatory, setMandatory] = useState(true);
   const [targetMode, setTargetMode] = useState<'cohort'|'selected'>('cohort');
@@ -140,6 +144,13 @@ export default function RequirementsClient() {
 
   const selectedGroup = groups.find(group => group.id === selectedClassId) ?? null;
   const classStudents = students.filter(student => student.class_name === selectedGroup?.name);
+  const targetClassNames = editingRequirement?.classes.map(item => item.name) ?? [];
+  const eligibleStudents = editingRequirement
+    ? students.filter(student => targetClassNames.includes(student.class_name))
+    : classStudents;
+  const availableStreams = editingRequirement
+    ? groups.filter(group => editingRequirement.classes.some(item => item.id === group.id)).flatMap(group => group.streams)
+    : selectedGroup?.streams ?? [];
   const selected = requirements.find(item => item.id === selectedId) ?? null;
   const filteredRequirements = useMemo(() => {
     const term = catalogueSearch.trim().toLowerCase();
@@ -151,6 +162,23 @@ export default function RequirementsClient() {
     });
   }, [catalogueSearch, requirements, selectedClassId, typeFilter]);
   const catalogueFiltersActive = Boolean(catalogueSearch || typeFilter !== 'all');
+  const openCreate = () => {
+    setEditingRequirement(null);
+    setRequirementType('school_item');
+    setMandatory(true);
+    setTargetMode('cohort');
+    setError('');
+    setCreateOpen(true);
+  };
+  const openEdit = (item: Requirement) => {
+    if (item.status !== 'draft') return;
+    setEditingRequirement(item);
+    setRequirementType(item.requirement_type);
+    setMandatory(item.is_mandatory);
+    setTargetMode(item.student_ids.length ? 'selected' : 'cohort');
+    setError('');
+    setCreateOpen(true);
+  };
   useEffect(() => {
     const classRows = requirements.filter(item => item.classes.some(value => value.id === selectedClassId));
     setSelectedId(current => classRows.some(item => item.id === current) ? current : classRows[0]?.id ?? '');
@@ -172,7 +200,7 @@ export default function RequirementsClient() {
     setError('');
     const form = new FormData(event.currentTarget);
     const name = String(form.get('name') || '').trim();
-    const code = [selectedGroup.canonical_code || selectedGroup.name, name, 'T'+period.sequence].join('-').replace(/[^A-Za-z0-9_-]/g, '').toUpperCase().slice(0, 20);
+    const code = editingRequirement?.code ?? [selectedGroup.canonical_code || selectedGroup.name, name, 'T'+period.sequence].join('-').replace(/[^A-Za-z0-9_-]/g, '').toUpperCase().slice(0, 20);
     const payload = {
       school_id: school.id,
       period_id: period.id,
@@ -189,14 +217,14 @@ export default function RequirementsClient() {
       unit: form.get('unit') || (requirementType === 'document' ? 'document' : 'item'),
       due_date: form.get('due_date') || null,
       is_mandatory: form.get('is_mandatory') === 'on',
-      class_ids: [selectedClassId],
+      class_ids: editingRequirement ? editingRequirement.classes.map(item => item.id) : [selectedClassId],
       stream_id: form.get('stream_id') || null,
       boarding_status: form.get('boarding_status') || null,
       student_ids: targetMode === 'selected' ? form.getAll('student_ids') : [],
     };
     try {
-      const response = await fetch(`${API}/api/v1/requirements`, {
-        method: 'POST',
+      const response = await fetch(`${API}/api/v1/requirements${editingRequirement ? '/'+editingRequirement.id : ''}`, {
+        method: editingRequirement ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
@@ -206,8 +234,9 @@ export default function RequirementsClient() {
         throw new Error(detail || 'Requirement could not be created.');
       }
       setCreateOpen(false);
+      setEditingRequirement(null);
       setSelectedId(body.id);
-      setNotice('Draft requirement created. Review and publish it from Fees & billing.');
+      setNotice(editingRequirement ? 'Draft requirement updated. Review the revised billing preview.' : 'Draft requirement created. Review and publish it from Fees & billing.');
       await loadRequirements(school.id, period.id);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Requirement could not be created.');
@@ -240,15 +269,21 @@ export default function RequirementsClient() {
   async function removeDraftRequirement() {
     if (!selected || selected.status !== 'draft' || !window.confirm(`Remove the draft requirement "${selected.name}"?`)) return;
     setError('');
-    const response = await fetch(`${API}/api/v1/requirements/${selected.id}`, { method: 'DELETE' });
-    if (!response.ok) {
-      const body = await response.json();
-      setError(body.detail || 'Requirement could not be removed.');
-      return;
+    setSaving(true);
+    try {
+      const response = await fetch(`${API}/api/v1/requirements/${selected.id}`, { method: 'DELETE' });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.detail || 'Requirement could not be removed.');
+      }
+      setSelectedId('');
+      setNotice('Draft requirement removed.');
+      if (school && period) await loadRequirements(school.id, period.id);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Requirement could not be removed.');
+    } finally {
+      setSaving(false);
     }
-    setSelectedId('');
-    setNotice('Draft requirement removed.');
-    if (school && period) await loadRequirements(school.id, period.id);
   }
 
   const classRequirements = requirements.filter(item => item.classes.some(value => value.id === selectedClassId));
@@ -259,7 +294,7 @@ export default function RequirementsClient() {
       eyebrow="Bursar · Class obligations"
       title="Requirements"
       description="Choose a class, add the items or services its learners need, then publish them with the class fee."
-      actions={<button className="btn primary" disabled={!selectedClassId} onClick={() => setCreateOpen(true)}><Plus size={16}/>Add to {selectedGroup?.name??'class'}</button>}
+      actions={<button className="btn primary" disabled={!selectedClassId} onClick={openCreate}><Plus size={16}/>Add to {selectedGroup?.name??'class'}</button>}
     />
     {error && <div className="form-error page-error">{error}<button onClick={() => setError('')}><X size={15}/></button></div>}
     {notice && <div className="success-banner">{notice}<button onClick={() => setNotice('')}><X size={15}/></button></div>}
@@ -269,7 +304,7 @@ export default function RequirementsClient() {
       <div className="class-scope-list" role="tablist" aria-label="Classes">
         {groups.map(group=>{const count=requirements.filter(item=>item.classes.some(value=>value.id===group.id)).length;return <button type="button" role="tab" aria-selected={selectedClassId===group.id} className={selectedClassId===group.id?'class-scope-card active':'class-scope-card'} key={group.id} onClick={()=>setSelectedClassId(group.id)}><strong>{group.name}</strong><span>{group.student_count} learner{group.student_count===1?'':'s'}</span><small>{count} requirement{count===1?'':'s'}</small></button>})}
       </div>
-      {selectedGroup&&<div className="compact-class-summary"><strong>{selectedGroup.name}</strong><span>{classRequirements.length} configured</span><span>{totalAssignments} learner assignments</span><span>{totalComplete} completed</span><button className="btn primary" onClick={()=>setCreateOpen(true)}><Plus size={14}/>Add requirement</button></div>}
+      {selectedGroup&&<div className="compact-class-summary"><strong>{selectedGroup.name}</strong><span>{classRequirements.length} configured</span><span>{totalAssignments} learner assignments</span><span>{totalComplete} completed</span><button className="btn primary" onClick={openCreate}><Plus size={14}/>Add requirement</button></div>}
     </section>
 
     <section className="panel requirement-catalogue">
@@ -301,7 +336,7 @@ export default function RequirementsClient() {
       <SectionHeader
         title={`${selected.name} · learner register`}
         subtitle={`${selected.classes.map(item => item.name).join(', ')} · ${selected.academic_year} Term ${selected.term}`}
-        action={selected.status === 'draft' ? <div className="row-actions"><button className="text-button" onClick={removeDraftRequirement}>Remove draft</button><Link className="text-button" href="/fees">Preview and publish billing</Link></div> : undefined}
+        action={selected.status === 'draft' ? <div className="row-actions"><button className="text-button" onClick={() => openEdit(selected)}>Edit draft</button><button className="text-button" onClick={removeDraftRequirement}>Remove draft</button><Link className="text-button" href="/fees">Preview and publish billing</Link></div> : <Link className="text-button" href="/fees">Correct posted charges</Link>}
       />
       <RegisterFilters shown={filteredAssignments.length} total={assignments.length} active={Boolean(search || filter !== 'all')} onReset={() => { setSearch(''); setFilter('all'); }}>
         <FilterSearch value={search} onChange={setSearch} placeholder="Search learner, admission number or class" />
@@ -326,19 +361,20 @@ export default function RequirementsClient() {
     </section>}
 
     {createOpen && selectedGroup && <div className="modal-backdrop"><section className="modal registration-modal" role="dialog" aria-modal="true">
-      <header><div><h2>Add requirement to {selectedGroup.name}</h2><p>Define the obligation once. It will follow every eligible learner in this class when billing is published.</p></div><button onClick={() => setCreateOpen(false)}><X size={20}/></button></header>
-      <form className="modal-form" onSubmit={createRequirement}>
+      <header><div><h2>{editingRequirement ? 'Edit draft requirement' : 'Add requirement'} for {selectedGroup.name}</h2><p>{editingRequirement ? 'Change this draft before posting. Existing learner obligations are never rewritten.' : 'Define the obligation once. It will follow every eligible learner in this class when billing is published.'}</p></div><button onClick={() => setCreateOpen(false)}><X size={20}/></button></header>
+      <form key={editingRequirement?.id ?? 'new'} className="modal-form" onSubmit={createRequirement}>
+        {error && <div className="form-error" role="alert">{error}</div>}
         <div className="class-form-context"><span>Applying to</span><strong>{selectedGroup.name}</strong><small>{selectedGroup.student_count} active learner{selectedGroup.student_count===1?'':'s'} · {period?.name}</small></div>
         <div className="form-section"><h3>What is required?</h3><div className="form-grid">
-          <label>Name<input name="name" required autoFocus placeholder="Candidate T-shirt" /></label>
+          <label>Name<input name="name" required autoFocus defaultValue={editingRequirement?.name ?? ''} placeholder="Candidate T-shirt" /></label>
           <label>How it is handled<select name="requirement_type" value={requirementType} onChange={event => setRequirementType(event.target.value as Requirement['requirement_type'])}><option value="school_item">Paid, then issued by school</option><option value="payment">Payment or service only</option><option value="bring_item">Parent brings an item</option><option value="document">Parent submits a document</option></select></label>
-          <label>Due date<input name="due_date" type="date" defaultValue={period?.due_date??''}/></label>
-          {['payment', 'school_item'].includes(requirementType) && <label>Amount per learner (UGX)<input name="amount" type="number" min="1" step="1" required /></label>}
-          <label>Quantity per learner<input name="quantity" type="number" min="0.01" step="0.01" defaultValue="1" required /></label>
-          <label>Unit<input key={requirementType} name="unit" defaultValue={requirementType === 'document' ? 'document' : 'item'} required placeholder="item, set, ream" /></label>
-        </div><label className="long-label">Instructions <span className="optional-label">Optional</span><textarea name="description" placeholder="Size, colour, acceptable document or handover instructions" /></label><label className="check-label"><input name="is_mandatory" type="checkbox" checked={mandatory} onChange={event=>{setMandatory(event.target.checked);setTargetMode(event.target.checked?'cohort':'selected')}} /> Assign to every eligible learner in {selectedGroup.name}</label></div>
-        <details className="advanced-options"><summary>Advanced targeting <span>Stream, residence or selected learners</span></summary><div className="form-grid"><label>Target mode<select value={targetMode} onChange={event=>{const mode=event.target.value as 'cohort'|'selected';setTargetMode(mode);setMandatory(mode==='cohort')}}><option value="cohort" disabled={!mandatory}>Every matching learner</option><option value="selected">Selected learners only</option></select></label><label>Stream<select name="stream_id"><option value="">All streams</option>{selectedGroup.streams.map(stream=><option key={stream.id} value={stream.id}>{stream.name}</option>)}</select></label><label>Residence<select name="boarding_status"><option value="">All residence types</option><option value="day">Day</option><option value="boarding">Boarding</option><option value="half_boarding">Half boarding</option></select></label></div>{targetMode==='selected'&&<div className="class-choice-grid learner-choice-grid">{classStudents.map(student=><label key={student.id}><input type="checkbox" name="student_ids" value={student.id}/><span><strong>{student.full_name}</strong><small>{student.admission_no}{student.stream_name?' · '+student.stream_name:''}</small></span></label>)}{!classStudents.length&&<p className="form-help">No active learners are placed in this class.</p>}</div>}</details>
-        <footer><button type="button" className="btn" onClick={() => setCreateOpen(false)}>Cancel</button><button className="btn primary" disabled={saving}>{saving ? 'Creating…' : 'Save draft requirement'}</button></footer>
+          <label>Due date<input name="due_date" type="date" defaultValue={editingRequirement ? editingRequirement.due_date ?? '' : period?.due_date ?? ''}/></label>
+          {['payment', 'school_item'].includes(requirementType) && <label>Amount per learner (UGX)<input name="amount" type="number" min="1" step="1" defaultValue={editingRequirement?.amount ?? ''} required /></label>}
+          <label>Quantity per learner<input name="quantity" type="number" min="0.01" step="0.01" defaultValue={editingRequirement?.quantity ?? '1'} required /></label>
+          <label>Unit<input key={requirementType} name="unit" defaultValue={editingRequirement?.unit ?? (requirementType === 'document' ? 'document' : 'item')} required placeholder="item, set, ream" /></label>
+        </div><label className="long-label">Instructions <span className="optional-label">Optional</span><textarea name="description" defaultValue={editingRequirement?.description ?? ''} placeholder="Size, colour, acceptable document or handover instructions" /></label><label className="check-label"><input name="is_mandatory" type="checkbox" checked={mandatory} onChange={event=>{setMandatory(event.target.checked);setTargetMode(event.target.checked?'cohort':'selected')}} /> {targetMode==='selected'?'Required for selected learners':`Assign to every eligible learner in ${selectedGroup.name}`}</label></div>
+        <details className="advanced-options" open={Boolean(editingRequirement?.stream_id || editingRequirement?.boarding_status || editingRequirement?.student_ids.length)}><summary>Advanced targeting <span>Stream, residence or selected learners</span></summary><div className="form-grid"><label>Target mode<select value={targetMode} onChange={event=>{const mode=event.target.value as 'cohort'|'selected';setTargetMode(mode);setMandatory(mode==='cohort')}}><option value="cohort" disabled={!mandatory}>Every matching learner</option><option value="selected">Selected learners only</option></select></label><label>Stream<select name="stream_id" defaultValue={editingRequirement?.stream_id ?? ''}><option value="">All streams</option>{availableStreams.map(stream=><option key={stream.id} value={stream.id}>{stream.name}</option>)}</select></label><label>Residence<select name="boarding_status" defaultValue={editingRequirement?.boarding_status ?? ''}><option value="">All residence types</option><option value="day">Day</option><option value="boarding">Boarding</option><option value="half_boarding">Half boarding</option></select></label></div>{targetMode==='selected'&&<div className="class-choice-grid learner-choice-grid">{eligibleStudents.map(student=><label key={student.id}><input type="checkbox" name="student_ids" value={student.id} defaultChecked={editingRequirement?.student_ids.includes(student.id) ?? false}/><span><strong>{student.full_name}</strong><small>{student.admission_no}{student.stream_name?' · '+student.stream_name:''}</small></span></label>)}{!eligibleStudents.length&&<p className="form-help">No active learners are placed in the targeted classes.</p>}</div>}</details>
+        <footer><button type="button" className="btn" onClick={() => setCreateOpen(false)}>Cancel</button><button className="btn primary" disabled={saving}>{saving ? 'Saving…' : editingRequirement ? 'Save draft changes' : 'Save draft requirement'}</button></footer>
       </form>
     </section></div>}
   </>;

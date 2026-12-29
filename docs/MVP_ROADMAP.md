@@ -27,6 +27,8 @@ Money must use exact decimal values. Posted financial history must be corrected 
 
 2026-12-29 fee-plan usability refinement: bursars can now edit draft class fees, category amounts, targeting and installments with server-side tenant, period, duplicate-target and assignment guards. Published charges remain immutable; the fee register directs corrections to the audited learner-adjustment flow. Focused billing tests, all 184 backend tests (one skipped), Python lint, web lint, TypeScript validation and the production web build passed. Requirement-draft editing and other lifecycle controls still need a separate review; this note does not mark the broader workflow complete.
 
+2026-12-29 requirement usability refinement: bursars can edit draft requirement details, amounts, quantities, dates and selected learners; the API retains the accounting code, enforces tenant and period boundaries, and rejects edits after posting. The form restores existing values and shows validation failures in the dialog. Focused billing tests, all 185 backend tests (one skipped), Python lint, web lint, TypeScript validation and the production web build passed. Other lifecycle surfaces remain to be audited; this does not mark every edit/delete workflow complete.
+
 ## Target bursar workflow
 
 ```text
