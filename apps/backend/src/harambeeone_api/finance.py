@@ -1684,6 +1684,17 @@ def create_payment_channel(
     )
     session.add(channel)
     try:
+        session.flush()
+        session.add(
+            AuditEvent(
+                school_id=context.school_id,
+                entity_type="payment_channel",
+                entity_id=channel.id,
+                action="created",
+                actor=context.actor,
+                summary=f"Created payment channel {channel.code}",
+            )
+        )
         session.commit()
     except IntegrityError as error:
         session.rollback()
@@ -1711,8 +1722,22 @@ def update_payment_channel(
     )
     if channel is None:
         raise HTTPException(status_code=404, detail="Payment channel not found")
-    for key, value in payload.model_dump(exclude_none=True).items():
+    changes = payload.model_dump(exclude_none=True)
+    changed_fields = [key for key, value in changes.items() if getattr(channel, key) != value]
+    if not changed_fields:
+        raise HTTPException(status_code=422, detail="No payment channel change was supplied")
+    for key, value in changes.items():
         setattr(channel, key, value)
+    session.add(
+        AuditEvent(
+            school_id=context.school_id,
+            entity_type="payment_channel",
+            entity_id=channel.id,
+            action="updated",
+            actor=context.actor,
+            summary=f"Updated payment channel {channel.code}: {', '.join(changed_fields)}",
+        )
+    )
     session.commit()
     session.refresh(channel)
     return channel
@@ -2011,11 +2036,12 @@ def record_payment(
         select(PaymentChannel).where(
             PaymentChannel.school_id == context.school_id,
             PaymentChannel.code == payload.channel,
-            PaymentChannel.is_active.is_(True),
         )
     )
     standard = STANDARD_CHANNELS.get(payload.channel)
-    if configured_channel is None and standard is None:
+    if (configured_channel is not None and not configured_channel.is_active) or (
+        configured_channel is None and standard is None
+    ):
         raise HTTPException(status_code=422, detail="Choose an active school payment channel")
     requires_reference = (
         configured_channel.requires_reference

@@ -30,6 +30,13 @@ redeployed; verify the deployed build separately before demonstrating it.
 
 ### Verification history
 
+- On 2026-12-29, the payment desk gained edit and deactivate/reactivate controls
+  for school payment channels. Historical receipts remain searchable under
+  inactive channels, while new payments reject them. Channel changes require
+  supervisor permission and recent privileged authentication, and are audited.
+  Focused tests and the full 189-test backend suite (one opt-in skip), Ruff,
+  web lint, TypeScript validation, and the production web build passed locally.
+  Isolated signed-in browser acceptance remains outstanding.
 - On 2026-12-29, bursar dashboard totals and the receipt register were aligned
   with the school ledger: learner credits no longer hide other learners' debt,
   posted activity is not mislabeled as reconciled, and receipt search,
@@ -142,6 +149,10 @@ If an earlier balance has not yet been carried into the selected term, the desk
 shows the full amount but pauses new receipts for that learner and directs staff
 to Academic periods. The bursar completes the controlled carry-forward before
 allocating a payment; this keeps the receipt and term ledger in agreement.
+Use **Channels** on the payment desk to edit a method's display name or
+reference rule. Deactivate a method instead of deleting it: old receipts remain
+traceable, but staff cannot select it for new payments. Reactivate it there
+when the school resumes using it.
 
 For a same-term class or stream change, open the learner profile and select
 **Move learner**. Choose the destination, review the existing balance and

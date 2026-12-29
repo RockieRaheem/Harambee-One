@@ -33,7 +33,7 @@ export default function PaymentsClient(){
     const response=await fetch(`${API}/api/v1/payment-channels?school_id=${id}`);
     const body=await safeBody(response);
     if(!response.ok)throw new Error(apiError(body,'Payment channels could not be loaded.'));
-    setChannels((body as Channel[]).filter(item=>item.is_active));
+    setChannels(body as Channel[]);
   },[]);
   const loadRegister=useCallback(async(id:string,periodId:string,term:string,channelCode:string,kind:string,pageNumber:number)=>{
     const request=++registerRequest.current;setRegisterLoading(true);setError('');
@@ -58,13 +58,14 @@ export default function PaymentsClient(){
   const totalPages=Math.max(1,Math.ceil((register?.total??0)/25));
   if(loading||(!register&&registerLoading))return <div className="page-state"><LoaderCircle className="spin"/><h1>Opening payment desk</h1><p>Loading authorised school context, channels and full-term receipt totals…</p></div>;
   if(!register&&error)return <div className="page-state"><Banknote/><h1>Payment register unavailable</h1><p>{error}</p><button className="btn primary" onClick={()=>{if(school&&period)void loadRegister(school.id,period.id,search,channelFilter,typeFilter,page);else window.location.reload();}}>Try again</button></div>;
-  return <><PageHeader eyebrow="Finance · Controlled collections" title="Payment desk" description="Review learner obligations, post one source transaction, and issue a sequential official receipt." actions={<><button className="btn" disabled={!school} onClick={()=>setChannelOpen(true)}><Settings2 size={16}/>Channels</button><button className="btn primary" disabled={!school||!period} onClick={()=>setDeskOpen(true)}><Banknote size={16}/>Record payment</button></>}/>
+  return <><PageHeader eyebrow="Finance · Controlled collections" title="Payment desk" description="Review learner obligations, post one source transaction, and issue a sequential official receipt." actions={<><button className="btn" disabled={!school} onClick={()=>setChannelOpen(true)}><Settings2 size={16}/>Channels</button><button className="btn primary" disabled={!school||!period||!channels.some(item=>item.is_active)} onClick={()=>setDeskOpen(true)}><Banknote size={16}/>Record payment</button></>}/>
+    {channels.length>0&&!channels.some(item=>item.is_active)&&<div className="form-error page-error" role="status">All payment channels are inactive. Open Channels to reactivate a method before recording a payment.</div>}
     {error&&<div className="form-error page-error" role="alert">{error}<button onClick={()=>{if(school&&period)void loadRegister(school.id,period.id,search,channelFilter,typeFilter,page);else setError('');}}>Try again</button></div>}
     {notice&&<div className="success-banner" role="status"><CheckCircle2 size={16}/>{notice}<button onClick={()=>setNotice('')} aria-label="Dismiss"><X size={15}/></button></div>}
     <section className="metric-grid">
       <MetricCard icon={ReceiptText} label="Official receipts" value={String(register?.summary.receipts??0)} note="All receipts in this term" tone="blue"/>
       <MetricCard icon={CircleDollarSign} label="Net collections" value={money(register?.summary.net_collected??'0')} note="All term receipts less corrections" tone="green"/>
-      <MetricCard icon={WalletCards} label="Active channels" value={String(channels.length)} note="School-controlled methods" tone="amber"/>
+      <MetricCard icon={WalletCards} label="Active channels" value={String(channels.filter(item=>item.is_active).length)} note="School-controlled methods" tone="amber"/>
       <MetricCard icon={Undo2} label="Corrections" value={String(register?.summary.corrections??0)} note="All term refunds and reversals"/>
     </section>
     <section className="panel"><SectionHeader title="Receipt register" subtitle="Search every receipt in this term, including corrections and older transactions"/>
@@ -79,7 +80,7 @@ export default function PaymentsClient(){
       </tbody></table></div>
       <div className="register-pagination" aria-label="Receipt pages"><span>Page {page} of {totalPages} · {register?.total??0} matching records</span><button type="button" className="btn" disabled={registerLoading||page<=1} onClick={()=>setPage(current=>current-1)}>Previous</button><button type="button" className="btn" disabled={registerLoading||page>=totalPages} onClick={()=>setPage(current=>current+1)}>Next</button></div>
     </section>
-    {deskOpen&&school&&period&&<PaymentDesk school={school} period={period} channels={channels} onClose={()=>setDeskOpen(false)} onSaved={item=>{setDeskOpen(false);void refreshed(`Payment posted. Official receipt ${item.receipt_no} is ready.`);router.push(`/payments/${item.id}/receipt`);}}/>}
+    {deskOpen&&school&&period&&<PaymentDesk school={school} period={period} channels={channels.filter(item=>item.is_active)} onClose={()=>setDeskOpen(false)} onSaved={item=>{setDeskOpen(false);void refreshed(`Payment posted. Official receipt ${item.receipt_no} is ready.`);router.push(`/payments/${item.id}/receipt`);}}/>}
     {channelOpen&&school&&<ChannelManager school={school} channels={channels} onClose={()=>setChannelOpen(false)} onChanged={()=>loadChannels(school.id)}/>}
     {correction&&<CorrectionModal payment={correction} onClose={()=>setCorrection(null)} onSaved={item=>{setCorrection(null);void refreshed(`${item.transaction_type==='refund'?'Refund':'Reversal'} posted as ${item.receipt_no}.`);router.push(`/payments/${item.id}/receipt`);}}/>}
   </>;
@@ -107,7 +108,86 @@ function AllocationRow({label,detail,value,max,onChange}:{label:string;detail:st
 
 function CorrectionModal({payment,onClose,onSaved}:{payment:Payment;onClose:()=>void;onSaved:(payment:Payment)=>void}){const [action,setAction]=useState<'refund'|'reverse'>('refund'),[busy,setBusy]=useState(false),[error,setError]=useState(''),[idempotencyKey]=useState(()=>crypto.randomUUID().replaceAll('-',''));async function submit(event:FormEvent<HTMLFormElement>){event.preventDefault();setBusy(true);setError('');const form=new FormData(event.currentTarget);try{const response=await fetch(`${API}/api/v1/payments/${payment.id}/corrections`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,amount:action==='refund'?Number(form.get('amount')):null,reason:form.get('reason'),idempotency_key:idempotencyKey})});const body=await safeBody(response);if(!response.ok)throw new Error(apiError(body,'Correction could not be posted.'));onSaved(body as Payment);}catch(reason){setError(reason instanceof Error?reason.message:'Correction could not be posted.');}finally{setBusy(false);}}return <div className="modal-backdrop"><section className="modal correction-modal" role="dialog" aria-modal="true"><header><div><span>Controlled correction</span><h2>Correct {payment.receipt_no}</h2><p>The original receipt remains permanently visible.</p></div><button onClick={onClose} aria-label="Close"><X/></button></header><form className="modal-form" onSubmit={submit}><div className="correction-warning"><ShieldAlert/><p><strong>No payment is deleted.</strong>A refund or reversal creates a linked negative transaction and restores the learner balance.</p></div><label>Correction type<select value={action} onChange={event=>setAction(event.target.value as 'refund'|'reverse')}><option value="refund">Partial or full refund</option><option value="reverse">Reverse the complete receipt</option></select></label>{action==='refund'&&<label>Refund amount (maximum {money(payment.amount)})<input name="amount" type="number" min="1" max={payment.amount} step="1" required/></label>}<label>Required reason<textarea name="reason" minLength={5} maxLength={500} required placeholder="Explain the approved correction"/></label>{error&&<div className="form-error" role="alert">{error}</div>}<footer><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn danger" disabled={busy}>{busy?<LoaderCircle className="spin"/>:<Undo2/>}{action==='refund'?'Post refund':'Post full reversal'}</button></footer></form></section></div>}
 
-function ChannelManager({school,channels,onClose,onChanged}:{school:School;channels:Channel[];onClose:()=>void;onChanged:()=>Promise<void>}){const [busy,setBusy]=useState(false),[error,setError]=useState('');async function add(event:FormEvent<HTMLFormElement>){event.preventDefault();setBusy(true);setError('');const formElement=event.currentTarget,form=new FormData(formElement);try{const response=await fetch(`${API}/api/v1/payment-channels`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({school_id:school.id,code:form.get('code'),label:form.get('label'),channel_type:form.get('channel_type'),requires_reference:form.get('requires_reference')==='on'})});const body=await safeBody(response);if(!response.ok)throw new Error(apiError(body,'Channel could not be added.'));formElement.reset();await onChanged();onClose();}catch(reason){setError(reason instanceof Error?reason.message:'Channel could not be added.');}finally{setBusy(false);}}return <div className="modal-backdrop"><section className="modal channel-modal" role="dialog" aria-modal="true"><header><div><span>Collection configuration</span><h2>Payment channels</h2><p>Standard methods are ready; add a school-specific collection channel when needed.</p></div><button onClick={onClose} aria-label="Close"><X/></button></header><div className="channel-list">{channels.map(item=><div key={item.id}><WalletCards/><span><strong>{item.label}</strong><small>{item.code} · {item.requires_reference?'Reference required':'Reference generated when absent'}</small></span></div>)}</div><form className="modal-form channel-form" onSubmit={add}><h3>Add custom channel</h3><div className="form-grid"><label>Display name<input name="label" required maxLength={80} placeholder="School bank counter"/></label><label>Short code<input name="code" required maxLength={30} pattern="[A-Za-z0-9_]+" placeholder="bank_counter"/></label><label>Channel family<select name="channel_type"><option value="bank">Bank</option><option value="mobile_money">Mobile Money</option><option value="schoolpay">SchoolPay</option><option value="card">Card</option><option value="cash">Cash</option><option value="other">Other</option></select></label></div><label className="check-row"><input type="checkbox" name="requires_reference" defaultChecked/>Require a provider or source reference.</label>{error&&<div className="form-error" role="alert">{error}</div>}<footer><button type="button" className="btn" onClick={onClose}>Close</button><button className="btn primary" disabled={busy}><Plus/>Add channel</button></footer></form></section></div>}
+function ChannelManager({school,channels,onClose,onChanged}:{school:School;channels:Channel[];onClose:()=>void;onChanged:()=>Promise<void>}){
+  const [editing,setEditing]=useState<Channel|null>(null);
+  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+
+  async function add(event:FormEvent<HTMLFormElement>){
+    event.preventDefault();
+    setBusy(true);setError('');
+    const form=new FormData(event.currentTarget);
+    try{
+      const response=await fetch(API+'/api/v1/payment-channels',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({
+          school_id:school.id,code:form.get('code'),label:String(form.get('label')??'').trim(),
+          channel_type:form.get('channel_type'),requires_reference:form.get('requires_reference')==='on',
+        }),
+      });
+      const body=await safeBody(response);
+      if(!response.ok)throw new Error(apiError(body,'Channel could not be added.'));
+      await onChanged();onClose();
+    }catch(reason){setError(reason instanceof Error?reason.message:'Channel could not be added.');}
+    finally{setBusy(false);}
+  }
+
+  async function update(item:Channel,changes:Partial<Pick<Channel,'label'|'requires_reference'|'is_active'>>,message:string,closeAfter=false){
+    setBusy(true);setError('');setNotice('');
+    try{
+      const response=await fetch(API+'/api/v1/payment-channels/'+item.id,{
+        method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(changes),
+      });
+      const body=await safeBody(response);
+      if(!response.ok)throw new Error(apiError(body,'Channel could not be updated.'));
+      await onChanged();
+      if(closeAfter)onClose();else setNotice(message);
+    }catch(reason){setError(reason instanceof Error?reason.message:'Channel could not be updated.');}
+    finally{setBusy(false);}
+  }
+
+  function saveEdit(event:FormEvent<HTMLFormElement>){
+    event.preventDefault();
+    if(!editing)return;
+    const form=new FormData(event.currentTarget);
+    void update(editing,{
+      label:String(form.get('label')??'').trim(),
+      requires_reference:form.get('requires_reference')==='on',
+    },'Payment channel updated.',true);
+  }
+
+  function toggle(item:Channel){
+    if(item.is_active&&!window.confirm('Deactivate '+item.label+'? It will remain on past receipts but cannot be used for new payments.'))return;
+    void update(item,{is_active:!item.is_active},item.is_active?'Channel deactivated. Historical receipts remain available.':'Channel reactivated.');
+  }
+
+  return <div className="modal-backdrop"><section className="modal channel-modal" role="dialog" aria-modal="true" aria-labelledby="channel-modal-title">
+    <header><div><span>Collection configuration</span><h2 id="channel-modal-title">Payment channels</h2><p>Edit display details or deactivate a method without changing past receipts.</p></div><button type="button" onClick={onClose} aria-label="Close"><X/></button></header>
+    <div className="channel-list">{channels.map(item=><div className="channel-item" key={item.id}>
+      <WalletCards/>
+      <span className="channel-item-details"><strong>{item.label}</strong><small>{item.code} · {item.requires_reference?'Reference required':'Reference optional'} · {item.is_active?'Active':'Inactive'}</small></span>
+      <span className="channel-item-actions"><button type="button" className="text-button" disabled={busy} onClick={()=>{setError('');setNotice('');setEditing(item);}}>Edit</button><button type="button" className={'text-button'+(item.is_active?' danger':'')} disabled={busy} onClick={()=>toggle(item)}>{item.is_active?'Deactivate':'Reactivate'}</button></span>
+    </div>)}</div>
+    {notice&&<div className="success-banner" role="status">{notice}</div>}
+    {editing?<form key={editing.id} className="modal-form channel-form" onSubmit={saveEdit}>
+      <h3>Edit {editing.code}</h3>
+      <p>The accounting code stays fixed so existing receipt references remain accurate.</p>
+      <label>Display name<input name="label" required minLength={2} maxLength={80} defaultValue={editing.label}/></label>
+      <label className="check-row"><input type="checkbox" name="requires_reference" defaultChecked={editing.requires_reference}/>Require a provider or source reference.</label>
+      {error&&<div className="form-error" role="alert">{error}</div>}
+      <footer><button type="button" className="btn" disabled={busy} onClick={()=>{setEditing(null);setError('');}}>Cancel</button><button className="btn primary" disabled={busy}>{busy?<LoaderCircle className="spin"/>:null}Save changes</button></footer>
+    </form>:<form className="modal-form channel-form" onSubmit={add}>
+      <h3>Add custom channel</h3>
+      <div className="form-grid">
+        <label>Display name<input name="label" required minLength={2} maxLength={80} placeholder="School bank counter"/></label>
+        <label>Short code<input name="code" required minLength={2} maxLength={30} pattern="[A-Za-z0-9_]+" placeholder="bank_counter"/></label>
+        <label>Channel family<select name="channel_type"><option value="bank">Bank</option><option value="mobile_money">Mobile Money</option><option value="schoolpay">SchoolPay</option><option value="card">Card</option><option value="cash">Cash</option><option value="other">Other</option></select></label>
+      </div>
+      <label className="check-row"><input type="checkbox" name="requires_reference" defaultChecked/>Require a provider or source reference.</label>
+      {error&&<div className="form-error" role="alert">{error}</div>}
+      <footer><button type="button" className="btn" onClick={onClose}>Close</button><button className="btn primary" disabled={busy}><Plus/>Add channel</button></footer>
+    </form>}
+  </section></div>;
+}
 
 async function safeBody(response:Response){const type=response.headers.get('content-type')??'';if(!type.includes('application/json'))return null;return response.json().catch(()=>null);}
 function apiError(body:unknown,fallback:string){if(body&&typeof body==='object'&&'detail' in body){const detail=(body as {detail:unknown}).detail;if(typeof detail==='string')return detail;if(Array.isArray(detail))return detail.map(item=>(item as {msg?:string}).msg).filter(Boolean).join(' ')||fallback;}return fallback;}

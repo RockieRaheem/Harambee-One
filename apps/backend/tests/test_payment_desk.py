@@ -16,12 +16,14 @@ from harambeeone_api.models import (
     AcademicClass,
     AcademicPeriod,
     AcademicYear,
+    AuditEvent,
     Enrollment,
     FeeStructure,
     GuardianLink,
     LedgerEntry,
     Payment,
     PaymentAllocation,
+    PaymentChannel,
     Person,
     Requirement,
     School,
@@ -146,6 +148,7 @@ def payment_workspace():
         ids = {
             "school": school.id,
             "other_school": other_school.id,
+            "user": user_id,
             "period": period.id,
             "class": academic_class.id,
             "learner": learner.id,
@@ -296,6 +299,123 @@ def test_inactive_owing_account_is_discoverable_and_cannot_be_overpaid(
         ).status_code
         == 403
     )
+
+
+def test_channel_edit_deactivation_and_history_are_safe(payment_workspace) -> None:
+    engine, ids, client = payment_workspace
+    school_id = str(ids["school"])
+    channels = client.get("/api/v1/payment-channels", params={"school_id": school_id})
+    assert channels.status_code == 200
+    schoolpay = next(item for item in channels.json() if item["code"] == "schoolpay")
+    channel_url = f"/api/v1/payment-channels/{schoolpay['id']}"
+
+    receipt = client.post("/api/v1/payments", json=payment_payload(ids))
+    assert receipt.status_code == 201, receipt.text
+    changed = client.patch(
+        channel_url, json={"label": "SchoolPay desk", "requires_reference": False}
+    )
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["label"] == "SchoolPay desk"
+    assert changed.json()["requires_reference"] is False
+    assert client.patch(channel_url, json={"label": "SchoolPay desk"}).status_code == 422
+
+    disabled = client.patch(channel_url, json={"is_active": False})
+    assert disabled.status_code == 200, disabled.text
+    assert disabled.json()["is_active"] is False
+    listed = client.get("/api/v1/payment-channels", params={"school_id": school_id})
+    assert next(item for item in listed.json() if item["code"] == "schoolpay")["is_active"] is False
+    second = payment_payload(ids)
+    second["external_reference"] = "SP-2027-0002"
+    assert client.post("/api/v1/payments", json=second).status_code == 422
+    register = client.get(
+        "/api/v1/payments/register",
+        params={"school_id": school_id, "period_id": str(ids["period"]), "channel": "schoolpay"},
+    )
+    assert register.status_code == 200, register.text
+    assert register.json()["summary"]["receipts"] == 1
+    assert register.json()["items"][0]["channel"] == "schoolpay"
+    assert client.patch(channel_url, json={"is_active": True}).json()["is_active"] is True
+
+    created = client.post(
+        "/api/v1/payment-channels",
+        json={
+            "school_id": school_id,
+            "code": "counter_one",
+            "label": "Counter one",
+            "channel_type": "cash",
+            "requires_reference": False,
+        },
+    )
+    assert created.status_code == 201, created.text
+    duplicate = client.post(
+        "/api/v1/payment-channels",
+        json={
+            "school_id": school_id,
+            "code": "counter_one",
+            "label": "Duplicate",
+            "channel_type": "cash",
+        },
+    )
+    assert duplicate.status_code == 409
+    with Session(engine) as session:
+        actions = session.scalars(
+            select(AuditEvent.action).where(
+                AuditEvent.entity_type == "payment_channel",
+                AuditEvent.entity_id == uuid.UUID(schoolpay["id"]),
+            )
+        ).all()
+        assert actions == ["updated", "updated", "updated"]
+        assert session.scalar(
+            select(func.count(AuditEvent.id)).where(
+                AuditEvent.entity_type == "payment_channel",
+                AuditEvent.entity_id == uuid.UUID(created.json()["id"]),
+                AuditEvent.action == "created",
+            )
+        ) == 1
+        assert session.scalar(
+            select(func.count(PaymentChannel.id)).where(
+                PaymentChannel.school_id == ids["school"],
+                PaymentChannel.code == "counter_one",
+            )
+        ) == 1
+
+
+def test_channel_changes_are_tenant_scoped_and_supervisor_only(payment_workspace) -> None:
+    engine, ids, client = payment_workspace
+    with Session(engine) as session:
+        other_channel = PaymentChannel(
+            school_id=ids["other_school"],
+            code="other_counter",
+            label="Other school's counter",
+            channel_type="cash",
+            created_by=str(ids["user"]),
+        )
+        session.add(other_channel)
+        session.commit()
+        other_id = other_channel.id
+    cross_school = client.patch(
+        f"/api/v1/payment-channels/{other_id}", json={"label": "Changed"}
+    )
+    assert cross_school.status_code == 404
+
+    own = client.get(
+        "/api/v1/payment-channels", params={"school_id": str(ids["school"])}
+    ).json()[0]
+    with Session(engine) as session:
+        membership = session.scalar(
+            select(SchoolMembership).where(
+                SchoolMembership.school_id == ids["school"],
+                SchoolMembership.auth_user_id == ids["user"],
+            )
+        )
+        membership.role = "cashier"
+        session.commit()
+    denied = client.patch(
+        f"/api/v1/payment-channels/{own['id']}", json={"is_active": False}
+    )
+    assert denied.status_code == 403
+    with Session(engine) as session:
+        assert session.get(PaymentChannel, uuid.UUID(own["id"])).is_active is True
 
 
 def test_search_channels_split_payment_and_retry_are_consistent(payment_workspace) -> None:

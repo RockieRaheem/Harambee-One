@@ -33,6 +33,8 @@ Money must use exact decimal values. Posted financial history must be corrected 
 
 2026-12-29 fee-category usability refinement: the category manager now offers edit and remove controls for unused categories, while references from fee plans or learner adjustments lock those labels in place for accurate historical reporting. Tenant-scoped APIs audit changes and deny edits or removal once referenced. Focused tests, all 187 backend tests (one skipped), Python lint, web lint, TypeScript validation and the production web build passed. Broader application record-lifecycle review remains open.
 
+2026-12-29 payment-channel usability refinement: owners and bursars can edit a collection method's display label and reference requirement or deactivate/reactivate it in the payment desk. The accounting code and historical receipts remain unchanged; inactive methods stay in receipt filters but are unavailable for new payments, including standard presets. Tenant-scoped APIs require recent privileged assurance and audit creation and actual changed fields. Focused tests, all 189 backend tests (one skipped), Ruff, web lint, TypeScript validation and the production web build passed locally. This does not complete isolated signed-in browser acceptance or authorize real-money collection.
+
 ## Target bursar workflow
 
 ```text
