@@ -30,6 +30,12 @@ redeployed; verify the deployed build separately before demonstrating it.
 
 ### Verification history
 
+- On 2026-12-29, a learner-account load failure was traced to the configured
+  database lagging behind the application's migrations. The two additive
+  migrations were applied through `a6f2e9c41d83`; the runtime placement
+  table and receipt index now exist, a read-only placement query succeeds,
+  and 19 focused learner/billing tests pass. No learner balances or receipts
+  were rewritten. A signed-in browser retry is still required.
 - On 2026-12-29, the payment desk gained edit and deactivate/reactivate controls
   for school payment channels. Historical receipts remain searchable under
   inactive channels, while new payments reject them. Channel changes require

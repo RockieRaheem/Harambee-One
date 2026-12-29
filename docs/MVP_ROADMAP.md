@@ -35,6 +35,8 @@ Money must use exact decimal values. Posted financial history must be corrected 
 
 2026-12-29 payment-channel usability refinement: owners and bursars can edit a collection method's display label and reference requirement or deactivate/reactivate it in the payment desk. The accounting code and historical receipts remain unchanged; inactive methods stay in receipt filters but are unavailable for new payments, including standard presets. Tenant-scoped APIs require recent privileged assurance and audit creation and actual changed fields. Focused tests, all 189 backend tests (one skipped), Ruff, web lint, TypeScript validation and the production web build passed locally. This does not complete isolated signed-in browser acceptance or authorize real-money collection.
 
+2026-12-29 learner-profile incident: the configured runtime database lacked the reviewed-placement evidence table required by owner/bursar profile reads while Alembic was at `a0c4e8f9d217`. Applied the two additive, reviewed migrations through `a6f2e9c41d83`; runtime inspection confirms the table and receipt lookup index, and a read-only placement query succeeds. The focused learner-profile and billing regressions pass (19 tests), and the public hosted API readiness endpoint returns HTTP 200. No learner balance or receipt rows were rewritten. A signed-in browser retry is still needed because no test-user access token is configured.
+
 ## Target bursar workflow
 
 ```text
