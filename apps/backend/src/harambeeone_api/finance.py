@@ -266,6 +266,7 @@ def list_fee_structures(
             FeeStructure.is_active.is_(True),
         )
         .options(
+            selectinload(FeeStructure.items),
             selectinload(FeeStructure.selected_learners),
             selectinload(FeeStructure.installments),
         )
@@ -290,6 +291,8 @@ def list_fee_structures(
                 and item.boarding_status is None
             ),
             selected_learner_count=len(item.selected_learners),
+            student_ids=[learner.student_id for learner in item.selected_learners],
+            items=[{"category_id": line.category_id, "amount": line.amount} for line in item.items],
             installments=[
                 {
                     "id": rule.id,
@@ -305,6 +308,161 @@ def list_fee_structures(
         )
         for item in items
     ]
+
+
+@router.put("/fee-plans/{plan_id}")
+def update_draft_fee_plan(
+    plan_id: uuid.UUID,
+    payload: FeePlanCreate,
+    session: Session = Depends(get_session),
+    context: SchoolContext = Depends(require_permission("fees:write")),
+):
+    context.assert_school(payload.school_id)
+    plan = session.scalar(
+        select(FeeStructure)
+        .where(
+            FeeStructure.id == plan_id,
+            FeeStructure.school_id == context.school_id,
+            FeeStructure.is_active.is_(True),
+        )
+        .with_for_update()
+    )
+    if plan is None:
+        raise HTTPException(status_code=404, detail="Fee plan not found")
+    period = resolve_period(
+        session,
+        school_id=context.school_id,
+        period_id=plan.period_id,
+        writable=True,
+    )
+    if (
+        payload.period_id != period.id
+        or payload.academic_year != period.academic_year.year
+        or payload.term != period.sequence
+    ):
+        raise HTTPException(
+            status_code=422, detail="The fee plan's academic period cannot be changed"
+        )
+    if payload.class_id != plan.class_id or payload.currency != plan.currency:
+        raise HTTPException(
+            status_code=422, detail="The fee plan's class and currency cannot be changed"
+        )
+    assignment_count = session.scalar(
+        select(func.count(StudentFeeAssignment.id)).where(
+            StudentFeeAssignment.fee_structure_id == plan.id
+        )
+    )
+    if plan.status != "draft" or assignment_count:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Posted fee plans cannot be edited. "
+                "Use an audited learner adjustment for corrections."
+            ),
+        )
+    stream = session.get(Stream, payload.stream_id) if payload.stream_id else None
+    if stream is not None and stream.class_id != plan.class_id:
+        raise HTTPException(status_code=422, detail="Stream does not belong to the selected class")
+    if payload.target_type == "cohort":
+        existing_cohort = session.scalar(
+            select(FeeStructure.id).where(
+                FeeStructure.school_id == context.school_id,
+                FeeStructure.period_id == period.id,
+                FeeStructure.class_id == plan.class_id,
+                FeeStructure.stream_id.is_(None)
+                if payload.stream_id is None
+                else FeeStructure.stream_id == payload.stream_id,
+                FeeStructure.boarding_status.is_(None)
+                if payload.boarding_status is None
+                else FeeStructure.boarding_status == payload.boarding_status,
+                FeeStructure.target_type == "cohort",
+                FeeStructure.is_active.is_(True),
+                FeeStructure.id != plan.id,
+            )
+        )
+        if existing_cohort:
+            raise HTTPException(
+                status_code=409,
+                detail="An active fee for this class target already exists in this academic period",
+            )
+    if payload.student_ids:
+        eligible_ids = set(
+            session.scalars(
+                select(Student.id)
+                .join(Enrollment, Enrollment.student_id == Student.id)
+                .where(
+                    Student.school_id == context.school_id,
+                    Student.id.in_(payload.student_ids),
+                    Student.status == "active",
+                    Enrollment.period_id == period.id,
+                    Enrollment.class_id == plan.class_id,
+                )
+            ).all()
+        )
+        if eligible_ids != set(payload.student_ids):
+            raise HTTPException(
+                status_code=422,
+                detail="Every selected learner must be active in the plan class and period",
+            )
+    category_ids = {item.category_id for item in payload.items}
+    valid_categories = set(
+        session.scalars(
+            select(FeeCategory.id).where(
+                FeeCategory.school_id == context.school_id,
+                FeeCategory.id.in_(category_ids),
+                FeeCategory.is_active.is_(True),
+            )
+        ).all()
+    )
+    if valid_categories != category_ids:
+        raise HTTPException(status_code=422, detail="One or more fee categories are invalid")
+    previous_total = plan.total_amount
+    total = sum(item.amount for item in payload.items)
+    plan.name = payload.name
+    plan.stream_id = payload.stream_id
+    plan.boarding_status = payload.boarding_status
+    plan.target_type = payload.target_type
+    plan.total_amount = total
+    try:
+        plan.items.clear()
+        plan.installments.clear()
+        plan.selected_learners.clear()
+        session.flush()
+        plan.items = [
+            FeeStructureItem(category_id=item.category_id, amount=item.amount)
+            for item in payload.items
+        ]
+        plan.installments = [
+            InstallmentRule(
+                name=item.name,
+                amount=item.calculated_amount(total),
+                calculation_type=item.calculation_type,
+                percentage=item.percentage,
+                due_date=item.due_date,
+                sort_order=item.sort_order,
+            )
+            for item in payload.installments
+        ]
+        plan.selected_learners = [
+            FeeStructureLearner(student_id=student_id) for student_id in payload.student_ids
+        ]
+        session.add(
+            AuditEvent(
+                school_id=context.school_id,
+                entity_type="fee_structure",
+                entity_id=plan.id,
+                action="updated",
+                actor=context.actor,
+                summary=f"Draft fee plan: {previous_total} to {total} {plan.currency}",
+            )
+        )
+        session.commit()
+    except IntegrityError as error:
+        session.rollback()
+        raise HTTPException(
+            status_code=409, detail="This fee plan conflicts with existing configuration"
+        ) from error
+    return {"id": plan.id, "total_amount": plan.total_amount}
 
 
 @router.delete("/fee-plans/{plan_id}", status_code=status.HTTP_204_NO_CONTENT)

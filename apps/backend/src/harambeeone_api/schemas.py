@@ -578,6 +578,8 @@ class FeeStructureSummary(BaseModel):
     status: str
     is_general: bool = False
     selected_learner_count: int = 0
+    student_ids: list[uuid.UUID] = Field(default_factory=list)
+    items: list[dict] = Field(default_factory=list)
     installments: list[dict] = Field(default_factory=list)
 
 

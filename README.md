@@ -90,7 +90,7 @@ The active product serves the school bursar and the minimum learner, guardian, a
 - Institution onboarding, Ugandan school structures, classes, and optional streams.
 - Academic years and terms with draft, open, closing, closed, and controlled-reopen states.
 - Learner registration, guardian records, import, placement, status changes, and transfers. Same-term class and stream moves require an impact review and reason, preserve posted charges, and retain movement history.
-- Flexible fee plans by class, stream, boarding status, or selected learners.
+- Flexible fee plans by class, stream, boarding status, or selected learners. Draft plans can be edited or removed before posting; published charges remain immutable and are corrected through audited learner adjustments.
 - Fixed-amount and percentage installments.
 - Monetary, physical, mandatory, optional, and candidate-specific requirements.
 - Conflict-aware billing previews and atomic, idempotent publication.

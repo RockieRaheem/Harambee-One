@@ -216,6 +216,68 @@ def create_plan(
     return response.json()["id"]
 
 
+def test_draft_fee_plan_can_be_edited_without_changing_posted_history(billing_workspace) -> None:
+    engine, _user_id, ids, client = billing_workspace
+    plan_id = create_plan(
+        client, ids, name="Primary standard", class_id=ids["primary"], total=100_000
+    )
+    update = {
+        "school_id": str(ids["school"]),
+        "period_id": str(ids["period"]),
+        "class_id": str(ids["primary"]),
+        "name": "Primary revised",
+        "academic_year": 2027,
+        "term": 1,
+        "currency": "UGX",
+        "target_type": "cohort",
+        "items": [{"category_id": str(ids["category"]), "amount": 120_000}],
+        "installments": [
+            {
+                "name": "Full term",
+                "calculation_type": "percentage",
+                "percentage": 100,
+                "due_date": "2027-02-10",
+                "sort_order": 1,
+            }
+        ],
+    }
+    response = client.put(f"/api/v1/fee-plans/{plan_id}", json=update)
+    assert response.status_code == 200, response.text
+    assert Decimal(response.json()["total_amount"]) == Decimal("120000")
+    listed = client.get(
+        f"/api/v1/fee-structures?school_id={ids['school']}&period_id={ids['period']}"
+    )
+    assert listed.status_code == 200, listed.text
+    plan = next(item for item in listed.json() if item["id"] == plan_id)
+    assert plan["name"] == "Primary revised"
+    assert len(plan["items"]) == 1
+    assert Decimal(plan["items"][0]["amount"]) == Decimal("120000")
+    assert len(plan["installments"]) == 1
+    assert plan["student_ids"] == []
+    with Session(engine) as session:
+        assert session.scalar(select(func.count(StudentFeeAssignment.id))) == 0
+        assert session.scalar(select(func.count(LedgerEntry.id))) == 0
+
+    update["name"] = "Primary broken"
+    update["items"][0]["category_id"] = str(uuid.uuid4())
+    rejected = client.put(f"/api/v1/fee-plans/{plan_id}", json=update)
+    assert rejected.status_code == 422
+    with Session(engine) as session:
+        saved = session.get(FeeStructure, uuid.UUID(plan_id))
+        assert saved is not None
+        assert saved.name == "Primary revised"
+        saved.status = "published"
+        session.commit()
+    update["items"][0]["category_id"] = str(ids["category"])
+    published = client.put(f"/api/v1/fee-plans/{plan_id}", json=update)
+    assert published.status_code == 409
+    with Session(engine) as session:
+        saved = session.get(FeeStructure, uuid.UUID(plan_id))
+        assert saved is not None
+        assert saved.name == "Primary revised"
+        assert saved.total_amount == Decimal("120000")
+
+
 def test_placement_move_rejects_stale_review_without_changing_ledger(billing_workspace) -> None:
     engine, _user_id, ids, client = billing_workspace
     student_id = ids["learners"][0]

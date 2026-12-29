@@ -25,6 +25,8 @@ For every slice:
 
 Money must use exact decimal values. Posted financial history must be corrected through traceable reversals or adjustments, never destructive edits. Every school-owned record must be tenant-scoped and every consequential financial action must be audited.
 
+2026-12-29 fee-plan usability refinement: bursars can now edit draft class fees, category amounts, targeting and installments with server-side tenant, period, duplicate-target and assignment guards. Published charges remain immutable; the fee register directs corrections to the audited learner-adjustment flow. Focused billing tests, all 184 backend tests (one skipped), Python lint, web lint, TypeScript validation and the production web build passed. Requirement-draft editing and other lifecycle controls still need a separate review; this note does not mark the broader workflow complete.
+
 ## Target bursar workflow
 
 ```text
