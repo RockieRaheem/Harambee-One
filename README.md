@@ -30,6 +30,12 @@ redeployed; verify the deployed build separately before demonstrating it.
 
 ### Verification history
 
+- On 2026-12-29, daily bursar navigation was simplified across the sidebar,
+  overview, learner registry, class billing, and overdue worklist. Secondary
+  setup and control routes remain available in expandable groups; the arrears
+  CSV is unavailable when on-screen-only filters would make it misleading.
+  Web lint, TypeScript validation, and the 55-route production build pass
+  locally. Signed-in desktop/mobile acceptance is still needed.
 - On 2026-12-29, the learner account gained date, category and text filters,
   clearer full-period totals/export labeling, wrap-safe responsive activity
   rows, and a simpler guardian-first layout with secondary safeguards grouped

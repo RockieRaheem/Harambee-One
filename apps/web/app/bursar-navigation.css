@@ -1,0 +1,59 @@
+.primary-nav .nav-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.primary-nav .nav-group-toggle {
+  width: 100%;
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #64706a;
+  text-align: left;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.primary-nav .nav-group-toggle:hover,
+.primary-nav .nav-group-toggle[aria-expanded='true'] {
+  background: #edf1ee;
+  color: #244c35;
+}
+
+.primary-nav .nav-group-toggle svg {
+  flex: 0 0 auto;
+  transition: transform .18s ease;
+}
+
+.primary-nav .nav-group-toggle[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.primary-nav .nav-group-toggle:focus-visible {
+  outline: 3px solid rgba(24, 79, 216, .28);
+  outline-offset: 2px;
+}
+
+.primary-nav .nav-group-items a {
+  min-width: 0;
+}
+
+.primary-nav .nav-group-items a span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .primary-nav .nav-group-toggle svg { transition: none; }
+}

@@ -1,0 +1,4 @@
+.learner-register { margin-top: 20px; }
+.learner-register .entity,
+.learner-register .data-table td { overflow-wrap: anywhere; }
+.learner-register .data-table .amount { white-space: nowrap; }

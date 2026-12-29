@@ -2,7 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { AlertTriangle, Award, CalendarClock, CheckCircle2, Plus, ReceiptText, Tags, UserRoundCog, X } from 'lucide-react';
+import { AlertTriangle, Award, CalendarClock, CheckCircle2, ReceiptText, Tags, UserRoundCog, X } from 'lucide-react';
 import { PageHeader, SectionHeader, Status } from '@/components/ui';
 import { getPrimarySchool, type School } from '@/lib/school';
 import { AcademicPeriod, getSelectedPeriod } from '@/lib/period';
@@ -179,11 +179,11 @@ export default function FeesClient() {
   const updateInstallment=(index:number,key:keyof Installment,value:string)=>setInstallments(rows=>rows.map((row,rowIndex)=>rowIndex===index?{...row,[key]:value}:row));
   if(loading)return <div className="page-state"><CalendarClock className="spin"/><h1>Preparing term billing</h1><p>Loading learners, plans and draft obligations…</p></div>;
   return <>
-    <PageHeader eyebrow="Bursar · Class billing" title="Fees & requirements" description="Choose a class once, configure its term obligations, then review and publish one controlled billing batch." actions={<button className="btn primary" onClick={openPlan} disabled={!classId||!categories.length}><Plus size={15}/>Set class fee</button>}/>
+    <PageHeader eyebrow="Bursar · Class billing" title="Class billing" description="Choose a class, set term obligations, then preview and publish the learner bills."/>
     {error&&<div className="form-error page-error">{error}<button onClick={()=>setError('')}><X size={15}/></button></div>}{notice&&<div className="success-banner"><CheckCircle2 size={16}/>{notice}<button onClick={()=>setNotice('')}><X size={15}/></button></div>}
 
     <section className="panel class-billing-workspace">
-      <SectionHeader title="Class billing setup" subtitle="Select a class to see only the fee and requirements that apply to it." action={<div className="row-actions"><button className="text-button" onClick={openCategories}><Tags size={14}/>Manage fee categories</button><Link className="btn soft" href={classId?('/requirements?class='+classId+'&create=1'):'/requirements'}><Plus size={14}/>Add requirement</Link></div>}/>
+      <SectionHeader title="Class billing setup" subtitle="Select a class to see only the fee and requirements that apply to it." action={<button className="text-button" onClick={openCategories}><Tags size={14}/>Manage fee categories</button>}/>
       <div className="class-scope-list" role="tablist" aria-label="Classes">
         {groups.map(group=>{const groupPlan=plans.find(plan=>plan.class_id===group.id&&plan.is_general);const requirementCount=requirements.filter(item=>item.classes.some(value=>value.id===group.id)).length;return <button type="button" role="tab" aria-selected={classId===group.id} className={classId===group.id?'class-scope-card active':'class-scope-card'} key={group.id} onClick={()=>setClassId(group.id)}><strong>{group.name}</strong><span>{groupPlan?money(groupPlan.total_amount):'Fee not set'}</span><small>{requirementCount} requirement{requirementCount===1?'':'s'}</small></button>})}
       </div>

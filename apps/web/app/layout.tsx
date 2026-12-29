@@ -16,6 +16,7 @@ import './receipt-controls.css';
 import './reconciliation-controls.css';
 import './arrears/arrears.css';
 import './donor-experience.css';
+import './bursar-navigation.css';
 import AppShell from '@/components/AppShell';
 
 // The root layout owns global styling, metadata, and the shared shell.
