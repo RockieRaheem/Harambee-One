@@ -826,6 +826,7 @@ def list_adjustments(
             "student_name": f"{person.first_name} {person.last_name}",
             "admission_no": student.admission_no,
             "category_name": category.name if category else None,
+            "category_id": adjustment.category_id,
             "adjustment_type": adjustment.adjustment_type,
             "amount": adjustment.amount,
             "description": adjustment.description,
@@ -923,6 +924,107 @@ def create_adjustment(
     return {"id": adjustment.id, "status": adjustment.status}
 
 
+@router.put("/billing/adjustments/{adjustment_id}")
+def update_draft_adjustment(
+    adjustment_id: uuid.UUID,
+    payload: BillingAdjustmentCreate,
+    session: Session = Depends(get_session),
+    context: SchoolContext = Depends(require_permission("fees:write")),
+) -> dict:
+    context.assert_school(payload.school_id)
+    adjustment = session.scalar(
+        select(BillingAdjustment)
+        .where(
+            BillingAdjustment.id == adjustment_id,
+            BillingAdjustment.school_id == context.school_id,
+        )
+        .with_for_update()
+    )
+    if adjustment is None:
+        raise HTTPException(status_code=404, detail="Billing adjustment not found")
+    if adjustment.status != "draft":
+        raise HTTPException(status_code=409, detail="Published adjustments are immutable")
+    period = resolve_period(
+        session, school_id=context.school_id, period_id=adjustment.period_id, writable=True
+    )
+    if payload.period_id != period.id:
+        raise HTTPException(
+            status_code=422, detail="The adjustment's academic period cannot change"
+        )
+    student = session.scalar(
+        select(Student)
+        .join(Enrollment, Enrollment.student_id == Student.id)
+        .where(
+            Student.id == payload.student_id,
+            Student.school_id == context.school_id,
+            Student.status == "active",
+            Enrollment.period_id == period.id,
+        )
+    )
+    if student is None:
+        raise HTTPException(status_code=422, detail="Learner is not active in this period")
+    if payload.category_id:
+        category = session.scalar(
+            select(FeeCategory).where(
+                FeeCategory.id == payload.category_id,
+                FeeCategory.school_id == context.school_id,
+            )
+        )
+        if category is None:
+            raise HTTPException(status_code=422, detail="Fee category is invalid")
+    if payload.adjustment_type == "sponsorship_credit":
+        posted_balance = session.scalar(
+            select(func.coalesce(func.sum(LedgerEntry.amount), Decimal("0"))).where(
+                LedgerEntry.school_id == context.school_id,
+                LedgerEntry.period_id == period.id,
+                LedgerEntry.student_id == student.id,
+            )
+        )
+        other_draft_credits = session.scalar(
+            select(func.coalesce(func.sum(BillingAdjustment.amount), Decimal("0"))).where(
+                BillingAdjustment.school_id == context.school_id,
+                BillingAdjustment.period_id == period.id,
+                BillingAdjustment.student_id == student.id,
+                BillingAdjustment.status == "draft",
+                BillingAdjustment.adjustment_type.in_(CREDIT_TYPES),
+                BillingAdjustment.id != adjustment.id,
+            )
+        )
+        available_balance = max(Decimal("0"), posted_balance - other_draft_credits)
+        if available_balance <= 0:
+            raise HTTPException(
+                status_code=422,
+                detail="Apply or publish the learner's class fee before recording a scholarship.",
+            )
+        if payload.amount > available_balance:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Scholarship cannot exceed the learner's available balance of "
+                    f"{_money(available_balance)} UGX."
+                ),
+            )
+    previous_amount = adjustment.amount
+    adjustment.student_id = payload.student_id
+    adjustment.category_id = payload.category_id
+    adjustment.adjustment_type = payload.adjustment_type
+    adjustment.amount = payload.amount
+    adjustment.description = payload.description
+    adjustment.reason = payload.reason
+    session.add(
+        AuditEvent(
+            school_id=context.school_id,
+            entity_type="billing_adjustment",
+            entity_id=adjustment.id,
+            action="updated",
+            actor=context.actor,
+            summary=f"Draft adjustment: {previous_amount} to {payload.amount} UGX",
+        )
+    )
+    session.commit()
+    return {"id": adjustment.id, "status": adjustment.status}
+
+
 @router.delete("/billing/adjustments/{adjustment_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_adjustment(
     adjustment_id: uuid.UUID,
@@ -944,6 +1046,16 @@ def delete_adjustment(
         school_id=context.school_id,
         period_id=adjustment.period_id,
         writable=True,
+    )
+    session.add(
+        AuditEvent(
+            school_id=context.school_id,
+            entity_type="billing_adjustment",
+            entity_id=adjustment.id,
+            action="deleted",
+            actor=context.actor,
+            summary="Deleted draft adjustment",
+        )
     )
     session.execute(delete(BillingAdjustment).where(BillingAdjustment.id == adjustment.id))
     session.commit()

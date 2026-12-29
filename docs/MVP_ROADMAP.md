@@ -29,6 +29,8 @@ Money must use exact decimal values. Posted financial history must be corrected 
 
 2026-12-29 requirement usability refinement: bursars can edit draft requirement details, amounts, quantities, dates and selected learners; the API retains the accounting code, enforces tenant and period boundaries, and rejects edits after posting. The form restores existing values and shows validation failures in the dialog. Focused billing tests, all 185 backend tests (one skipped), Python lint, web lint, TypeScript validation and the production web build passed. Other lifecycle surfaces remain to be audited; this does not mark every edit/delete workflow complete.
 
+2026-12-29 adjustment usability refinement: bursars can edit draft learner additions, discounts, waivers and scholarships, while posted adjustments stay immutable. The server rechecks scholarship limits excluding the draft being edited, validates school/period/learner/category scope and audits edits and removals; the form restores existing values and shows errors in place. Focused tests, all 186 backend tests (one skipped), Python lint, web lint, TypeScript validation and the production web build passed. Broader record-lifecycle review remains open.
+
 ## Target bursar workflow
 
 ```text

@@ -16,6 +16,7 @@ from harambeeone_api.models import (
     AcademicClass,
     AcademicPeriod,
     AcademicYear,
+    BillingAdjustment,
     Enrollment,
     FeeCategory,
     FeeStructure,
@@ -1031,6 +1032,20 @@ def test_published_general_fee_follows_new_placement_and_scholarship_is_bounded(
         },
     )
     assert scholarship.status_code == 201, scholarship.text
+    raised_scholarship = client.put(
+        f"/api/v1/billing/adjustments/{scholarship.json()['id']}",
+        json={
+            "school_id": str(ids["school"]),
+            "period_id": str(ids["period"]),
+            "student_id": str(student_id),
+            "category_id": str(ids["category"]),
+            "adjustment_type": "sponsorship_credit",
+            "amount": 90_000,
+            "description": "Merit scholarship",
+            "reason": "Approved by scholarship committee reference SC-100",
+        },
+    )
+    assert raised_scholarship.status_code == 200, raised_scholarship.text
     over_credit = client.post(
         "/api/v1/billing/adjustments",
         json={
@@ -1044,10 +1059,10 @@ def test_published_general_fee_follows_new_placement_and_scholarship_is_bounded(
         },
     )
     assert over_credit.status_code == 422
-    assert "75000.00 UGX" in over_credit.json()["detail"]
+    assert "10000.00 UGX" in over_credit.json()["detail"]
 
     scholarship_preview = client.get(f"/api/v1/billing/preview?{query}").json()
-    assert scholarship_preview["summary"]["credit_total"] == "25000.00"
+    assert scholarship_preview["summary"]["credit_total"] == "90000.00"
     scholarship_post = client.post(
         "/api/v1/billing/publish",
         json={
@@ -1062,7 +1077,7 @@ def test_published_general_fee_follows_new_placement_and_scholarship_is_bounded(
         balance = session.scalar(
             select(func.sum(LedgerEntry.amount)).where(LedgerEntry.student_id == student_id)
         )
-        assert balance == Decimal("75000.00")
+        assert balance == Decimal("10000.00")
 
 
 def test_unpublished_requirement_can_be_removed(billing_workspace) -> None:
@@ -1089,6 +1104,54 @@ def test_unpublished_requirement_can_be_removed(billing_workspace) -> None:
     assert removed.status_code == 204, removed.text
     query = f"school_id={ids['school']}&period_id={ids['period']}"
     assert client.get(f"/api/v1/requirements?{query}").json() == []
+
+
+def test_draft_adjustment_can_be_edited_but_published_entry_is_immutable(
+    billing_workspace,
+) -> None:
+    engine, _user_id, ids, client = billing_workspace
+    payload = {
+        "school_id": str(ids["school"]),
+        "period_id": str(ids["period"]),
+        "student_id": str(ids["learners"][0]),
+        "category_id": str(ids["category"]),
+        "adjustment_type": "addition",
+        "amount": 5_000,
+        "description": "Approved materials",
+        "reason": "Bursar approval BR-100",
+    }
+    created = client.post("/api/v1/billing/adjustments", json=payload)
+    assert created.status_code == 201, created.text
+    adjustment_id = created.json()["id"]
+    payload.update({"amount": 7_000, "description": "Approved replacement materials"})
+    edited = client.put(f"/api/v1/billing/adjustments/{adjustment_id}", json=payload)
+    assert edited.status_code == 200, edited.text
+    listed = client.get(
+        f"/api/v1/billing/adjustments?school_id={ids['school']}&period_id={ids['period']}"
+    )
+    assert listed.status_code == 200, listed.text
+    assert Decimal(listed.json()[0]["amount"]) == Decimal("7000")
+    assert listed.json()[0]["category_id"] == str(ids["category"])
+    payload["school_id"] = str(ids["other_school"])
+    assert (
+        client.put(f"/api/v1/billing/adjustments/{adjustment_id}", json=payload).status_code
+        == 403
+    )
+    payload["school_id"] = str(ids["school"])
+    with Session(engine) as session:
+        adjustment = session.get(BillingAdjustment, uuid.UUID(adjustment_id))
+        assert adjustment is not None
+        adjustment.status = "published"
+        session.commit()
+    payload["amount"] = 9_000
+    assert (
+        client.put(f"/api/v1/billing/adjustments/{adjustment_id}", json=payload).status_code
+        == 409
+    )
+    with Session(engine) as session:
+        adjustment = session.get(BillingAdjustment, uuid.UUID(adjustment_id))
+        assert adjustment is not None
+        assert adjustment.amount == Decimal("7000")
 
 
 def test_draft_requirement_edit_is_scoped_and_cannot_rewrite_published_work(

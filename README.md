@@ -94,7 +94,7 @@ The active product serves the school bursar and the minimum learner, guardian, a
 - Fixed-amount and percentage installments.
 - Monetary, physical, mandatory, optional, and candidate-specific requirements. Draft requirements can be edited or removed; published learner obligations retain their history.
 - Conflict-aware billing previews and atomic, idempotent publication.
-- Learner-specific additions, discounts, sponsorship credits, and waivers.
+- Learner-specific additions, discounts, sponsorship credits, and waivers. Unposted drafts can be corrected or removed; scholarships are rechecked against the live balance and posted entries remain immutable.
 - Chronological learner statements with running balances and CSV export.
 - Payment recording, allocations, receipt views, arrears, statement reconciliation, and collections reporting.
 - Former learners with unpaid balances remain searchable and collectible without being counted as active enrollment; the desk blocks excess or unallocated credit and requires controlled prior-balance carry-forward.
