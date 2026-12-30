@@ -1,5 +1,6 @@
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,7 +19,10 @@ from harambeeone_api.models import (
     School,
     SchoolMembership,
     SchoolOrganization,
+    StellarDonationIntent,
     Student,
+    SupportCase,
+    SupportPledge,
 )
 
 
@@ -143,6 +147,100 @@ def test_operational_api_requires_authentication() -> None:
     assert response.status_code == 401
     assert response.json()["detail"] == "Sign in required"
     assert response.headers["www-authenticate"] == "Bearer"
+
+
+def test_audit_details_expose_full_fingerprint_and_only_related_verified_stellar_proof(
+    authorization_workspace,
+) -> None:
+    engine, _user_id, school_id, other_school_id, _student_id = authorization_workspace
+    with Session(engine) as session:
+        event = AuditEvent(
+            school_id=school_id,
+            entity_type="academic_class",
+            entity_id=uuid.uuid4(),
+            action="updated",
+            actor="owner@example.com",
+            summary="Updated class placement",
+        )
+        person = Person(first_name="Test", last_name="Learner")
+        session.add_all([event, person])
+        session.flush()
+        student = Student(
+            school_id=school_id, person_id=person.id,
+            admission_no="AUDIT-001", gender="female",
+        )
+        session.add(student)
+        session.flush()
+        period = session.scalar(
+            select(AcademicPeriod).where(AcademicPeriod.school_id == school_id)
+        )
+        support_case = SupportCase(
+            school_id=school_id, period_id=period.id, student_id=student.id,
+            public_code="HS-AUDIT-01", title="Test support",
+            public_summary="Test summary", need_category="fees",
+            target_amount=Decimal("100"), created_by="owner@example.com",
+        )
+        session.add(support_case)
+        session.flush()
+        pledge = SupportPledge(
+            case_id=support_case.id, school_id=school_id,
+            public_reference="HSP-AUDIT-01", external_reference="AUDIT-01",
+            amount=Decimal("100"), status="reversed",
+        )
+        session.add(pledge)
+        session.flush()
+        session.add_all([
+            AuditEvent(
+                school_id=school_id, entity_type="support_pledge",
+                entity_id=pledge.id, action="verified",
+                actor="system", summary="Verified test donation",
+            ),
+            StellarDonationIntent(
+                pledge_id=pledge.id,
+                sender_address="G" + "A" * 55,
+                recipient_address="G" + "B" * 55,
+                expected_stroops=100,
+                quote_ugx_per_xlm=Decimal("750000"),
+                memo="H1:HSP-AUDIT-01",
+                status="confirmed",
+                transaction_hash="a" * 64,
+                ledger=123,
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+            ),
+        ])
+        session.commit()
+        entity_id = str(event.entity_id)
+
+    client = TestClient(app)
+    response = client.get(f"/api/v1/audit-events?school_id={school_id}")
+    assert response.status_code == 200, response.text
+    records = response.json()
+    ordinary = next(item for item in records if item["entity_type"] == "academic_class")
+    donation = next(item for item in records if item["entity_type"] == "support_pledge")
+    assert ordinary["entity_id"] == entity_id
+    assert len(ordinary["event_fingerprint"]) == 64
+    assert ordinary["stellar_payment"] is None
+    assert donation["stellar_payment"]["transaction_hash"] == "a" * 64
+    assert donation["stellar_payment"]["kind"] == "related_stellar_donation"
+    assert donation["stellar_payment"]["pledge_status"] == "reversed"
+    first_page = client.get(f"/api/v1/audit-events?school_id={school_id}&limit=1")
+    assert first_page.status_code == 200
+    older_page = client.get(
+        f"/api/v1/audit-events?school_id={school_id}&limit=1"
+        f"&before={first_page.json()[0]['id']}"
+    )
+    assert older_page.status_code == 200
+    assert len(older_page.json()) == 1
+    assert older_page.json()[0]["id"] != first_page.json()[0]["id"]
+    assert client.get(
+        f"/api/v1/audit-events?school_id={other_school_id}&before={first_page.json()[0]['id']}"
+    ).status_code == 403
+    summary = client.get(f"/api/v1/audit-events/summary?school_id={school_id}")
+    assert summary.status_code == 200
+    assert summary.json() == {
+        "total_events": 2, "verified_stellar_donations": 1,
+    }
+    assert client.get(f"/api/v1/audit-events?school_id={other_school_id}").status_code == 403
 
 
 def test_school_listing_only_returns_membership_school(authorization_workspace) -> None:
