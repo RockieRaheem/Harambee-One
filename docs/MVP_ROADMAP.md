@@ -45,6 +45,8 @@ Money must use exact decimal values. Posted financial history must be corrected 
 
 2026-12-30 audit evidence refinement: the tenant-scoped audit register now exposes full event identifiers and reproducible private SHA-256 fingerprints, loads older events with a stable cursor, and links confirmed Stellar donation transactions directly to the Testnet explorer. The detail view explicitly distinguishes a related on-chain payment from a database audit event and shows when the school pledge was later reversed. No private audit fingerprint or learner record is published on-chain; comprehensive on-chain anchoring remains unimplemented pending an approved privacy and authorization design. The focused authorization suite (14 tests), all 192 backend tests (one opt-in skip), Ruff, web lint, TypeScript and the optimized 55-route build passed locally. No migration, hosted data mutation or signed-in browser acceptance was performed.
 
+2026-12-30 retention-policy interface refinement: the owner screen now separates active status, approved period and authority evidence from the owner-only version form; a failed load never appears as an unconfigured policy. The form refreshes defaults after activation, shows actionable request errors, requires an explicit confirmation, and explains the actual learner-level blockers, including support-history safeguarding. Non-owners see read-only policy details. Web lint, TypeScript validation and the optimized 55-route production build passed locally. The API, authorization and database policy are unchanged; signed-in desktop/mobile visual acceptance remains outstanding.
+
 ## Target bursar workflow
 
 ```text

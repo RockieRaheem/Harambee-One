@@ -131,6 +131,7 @@ The active product serves the school bursar and the minimum learner, guardian, a
 - Payment recording, allocations, receipt views, arrears, statement reconciliation, and collections reporting.
 - Former learners with unpaid balances remain searchable and collectible without being counted as active enrollment; the desk blocks excess or unallocated credit and requires controlled prior-balance carry-forward.
 - Immutable ledger controls, tenant-aware row-level security, and financial audit events.
+- Owner-controlled retention policy setup with a versioned approval record, clear learner-review safeguards, and no automatic deletion; the school supplies its approved period and lawful basis.
 - School audit register with full event identifiers, reproducible private SHA-256 fingerprints, older-event loading, and one-click Testnet explorer links for related confirmed Stellar donations. An audit fingerprint is not a Stellar transaction or an on-chain anchor; reversed school credits remain labeled separately from the original transfer.
 - Anonymous Harambee Support campaigns backed by verified learner obligations.
 - Guardian invitations, scoped consent, learner-assent handling, and consent withdrawal.
