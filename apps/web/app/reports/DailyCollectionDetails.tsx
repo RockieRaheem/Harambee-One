@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowLeft, ArrowRight, RefreshCw, X } from 'lucide-react';
 import { clientFetch as fetch } from '@/lib/api/client';
 
@@ -66,6 +67,45 @@ export default function DailyCollectionDetails({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
+  const dialogRef = useRef<HTMLElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    document.body.style.overflow = 'hidden';
+    closeRef.current?.focus();
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      }
+      if (event.key !== 'Tab' || !dialogRef.current) return;
+      const controls = Array.from(dialogRef.current.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ));
+      if (!controls.length) return;
+      const first = controls[0], last = controls[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      } else if (!dialogRef.current.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+      previousFocus?.focus();
+    };
+  }, [onClose]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -107,15 +147,20 @@ export default function DailyCollectionDetails({
     return () => controller.abort();
   }, [baseUrl, day, page, retry]);
 
-  return (
-    <section id="report-day-details" className="panel report-day-details no-print" aria-label={`Transactions on ${dayLabel(day)}`}>
+  useEffect(() => {
+    dialogRef.current?.scrollTo(0, 0);
+  }, [page]);
+
+  return createPortal(
+    <div className="report-day-overlay no-print" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+      <section ref={dialogRef} id="report-day-dialog" className="report-day-details" role="dialog" aria-modal="true" aria-labelledby="report-day-title" aria-describedby="report-day-description" tabIndex={-1}>
       <header className="report-day-heading">
         <div>
           <span className="eyebrow">Daily collections detail</span>
-          <h3>{dayLabel(day)}</h3>
-          <p>Times shown in Uganda time (EAT). Refunds and reversals reduce the net total.</p>
+          <h3 id="report-day-title">{dayLabel(day)}</h3>
+          <p id="report-day-description">Times shown in Uganda time (EAT). Refunds and reversals reduce the net total.</p>
         </div>
-        <button type="button" className="btn" onClick={onClose} aria-label="Close day details">
+        <button ref={closeRef} type="button" className="btn" onClick={onClose} aria-label="Close day details">
           <X size={16} /> Close
         </button>
       </header>
@@ -164,6 +209,8 @@ export default function DailyCollectionDetails({
           )}
         </>
       )}
-    </section>
+      </section>
+    </div>,
+    document.body,
   );
 }

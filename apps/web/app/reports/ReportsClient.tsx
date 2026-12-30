@@ -1,7 +1,7 @@
 'use client';
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronDown, Download, FileSpreadsheet, Printer, RefreshCw } from 'lucide-react';
+import { ArrowUpRight, Download, FileSpreadsheet, Printer, RefreshCw } from 'lucide-react';
 import { MetricCard, PageHeader, SectionHeader, Status } from '@/components/ui';
 import { clientFetch as fetch } from '@/lib/api/client';
 import { getSelectedPeriod, type AcademicPeriod } from '@/lib/period';
@@ -35,6 +35,7 @@ export default function ReportsClient() {
   const [loading,setLoading] = useState(true), [exporting,setExporting] = useState(false), [error,setError] = useState('');
   const [pilotStatus,setPilotStatus] = useState<PilotStatus|null>(null);
   const [selectedDay,setSelectedDay] = useState<string|null>(null);
+  const closeDay = useCallback(()=>setSelectedDay(null),[]);
 
   const reportUrl = useCallback((kind:string, exportCsv=false) => {
     if (!school || !period) return '';
@@ -95,13 +96,13 @@ export default function ReportsClient() {
       {report.note&&<div className="notice report-note">{report.note}</div>}
       <section className="panel report-register">
         <SectionHeader title={report.title} subtitle={`${report.row_count.toLocaleString('en-UG')} rows · ${report.start_date} to ${report.end_date}`}/>
-        {report.report_type==='collections_daily'&&<p className="report-drilldown-hint no-print">Select a day to see its payment times, payer and learner names, references, and corrections.</p>}
+        {report.report_type==='collections_daily'&&<p className="report-drilldown-hint no-print">Select any day to open its transactions, payer and learner names, references, and corrections in a separate view.</p>}
         <div className="table-wrap"><table className={`data-table report-table${report.report_type==='collections_daily'?' daily-report-table':''}`}>
           <thead><tr>{report.columns.map(column=><th key={column.key}>{column.label}</th>)}</tr></thead>
-          <tbody>{report.rows.map((row,index)=><tr key={`${report.report_type}-${index}`} className={report.report_type==='collections_daily'&&selectedDay===row.group?'report-day-selected':''}>
+          <tbody>{report.rows.map((row,index)=><tr key={`${report.report_type}-${index}`} className={report.report_type==='collections_daily'?`report-day-row ${selectedDay===row.group?'report-day-selected':''}`:''} onClick={report.report_type==='collections_daily' ? event=>{event.currentTarget.querySelector<HTMLButtonElement>('.report-day-trigger')?.focus();setSelectedDay(String(row.group));} : undefined}>
             {report.columns.map(column=><td className={column.format==='money'?'amount':''} key={column.key}>
               {report.report_type==='collections_daily'&&column.key==='group'
-                ? <><button type="button" className="report-day-trigger no-print" aria-expanded={selectedDay===row.group} aria-label={`View transactions for ${row.group}`} onClick={()=>setSelectedDay(current=>current===row.group?null:String(row.group))}>{displayValue(column,row[column.key])}<ChevronDown size={15}/></button><span className="report-print-day">{displayValue(column,row[column.key])}</span></>
+                ? <><button type="button" className="report-day-trigger no-print" aria-haspopup="dialog" aria-controls="report-day-dialog" aria-label={`Open transactions for ${row.group}`} onClick={event=>{event.stopPropagation();setSelectedDay(String(row.group));}}>{displayValue(column,row[column.key])}<span>View details</span><ArrowUpRight size={15}/></button><span className="report-print-day">{displayValue(column,row[column.key])}</span></>
                 : column.format==='status'
                   ? <Status tone={String(row[column.key]).toLowerCase().includes('reconciled')||String(row[column.key]).toLowerCase().includes('signed')?'success':'warning'}>{displayValue(column,row[column.key])}</Status>
                   : displayValue(column,row[column.key])}
@@ -109,7 +110,7 @@ export default function ReportsClient() {
           </tr>)}{!loading&&!report.rows.length&&<tr><td colSpan={report.columns.length}><div className="empty-register"><FileSpreadsheet/><strong>No records for this report</strong><span>Change the filters or period, then generate the report again.</span></div></td></tr>}</tbody>
         </table></div>
       </section>
-      {report.report_type==='collections_daily'&&selectedDay&&<DailyCollectionDetails key={selectedDay} baseUrl={reportUrl('collections_daily')} day={selectedDay} onClose={()=>setSelectedDay(null)}/>}
+      {report.report_type==='collections_daily'&&selectedDay&&<DailyCollectionDetails key={selectedDay} baseUrl={reportUrl('collections_daily')} day={selectedDay} onClose={closeDay}/>}
     </>}
     {loading&&!report&&<div className="panel report-loading"><RefreshCw size={20}/><strong>Preparing the report</strong><span>Calculating authoritative totals…</span></div>}
   </div>;

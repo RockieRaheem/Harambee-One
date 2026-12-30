@@ -30,6 +30,12 @@ redeployed; verify the deployed build separately before demonstrating it.
 
 ### Verification history
 
+- On 2026-12-30, selecting a Daily collections row opens a dedicated,
+  keyboard-accessible dialog instead of inserting details beneath the report.
+  Each day shows its transactions in server-paginated pages of 25, with
+  in-dialog loading, retry, and mobile layouts. Web lint, TypeScript and the
+  55-route production build pass locally; signed-in browser acceptance and
+  deployment remain outstanding.
 - On 2026-12-30, Daily collections gained a selectable Uganda-business-day
   drill-down showing receipt time, payer, learner, channel, reference and
   correction type. Its details use the same allocations and filters as the
