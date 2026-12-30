@@ -564,3 +564,132 @@ def test_report_centre_uses_canonical_totals_and_server_csv(account_workspace) -
         session.commit()
     denied = client.get("/api/v1/reports/centre/learner_balances", params=parameters)
     assert denied.status_code == 403
+
+
+def test_daily_collection_details_match_report_and_enforce_scope(account_workspace) -> None:
+    engine, user_id, ids, client = account_workspace
+    parameters = {
+        "school_id": str(ids["school"]),
+        "period_id": str(ids["period"]),
+        "start_date": "2027-05-01",
+        "end_date": "2027-08-31",
+    }
+    report = client.get("/api/v1/reports/centre/collections_daily", params=parameters)
+    assert report.status_code == 200, report.text
+    day = next(row for row in report.json()["rows"] if row["group"] == "2027-05-25")
+    assert day == {"group": "2027-05-25", "receipts": 1, "amount": 100.0}
+
+    url = "/api/v1/reports/centre/collections_daily/details"
+    details = client.get(url, params={**parameters, "day": "2027-05-25"})
+    assert details.status_code == 200, details.text
+    payload = details.json()
+    assert payload["time_zone"] == "Africa/Kampala"
+    assert payload["net_collected"] == day["amount"]
+    assert payload["receipts"] == day["receipts"]
+    assert payload["items"][0]["receipt_no"] == "ACC-R-2"
+    assert payload["items"][0]["payer_name"] == "Sarah Kato"
+    assert payload["items"][0]["allocations"] == [
+        {
+            "student_id": str(ids["student"]),
+            "learner": "Amina Kato",
+            "admission_no": "ACC-001",
+            "amount": 100.0,
+        }
+    ]
+    assert client.get(url, params={**parameters, "day": "2027-04-30"}).status_code == 422
+    assert client.get(
+        url, params={**parameters, "day": "2027-05-25", "channel": "cash"}
+    ).json()["receipts"] == 0
+    assert client.get(
+        url, params={**parameters, "day": "2027-05-25", "page_size": 101}
+    ).status_code == 422
+    assert client.get(
+        url, params={**parameters, "school_id": str(uuid.uuid4()), "day": "2027-05-25"}
+    ).status_code == 403
+    with Session(engine) as session:
+        membership = session.scalar(
+            select(SchoolMembership).where(SchoolMembership.auth_user_id == user_id)
+        )
+        membership.role = "cashier"
+        session.commit()
+    assert client.get(url, params={**parameters, "day": "2027-05-25"}).status_code == 403
+
+
+def test_daily_collection_details_include_split_receipts_and_corrections(
+    account_workspace,
+) -> None:
+    engine, _user_id, ids, client = account_workspace
+    with Session(engine) as session:
+        receipt = Payment(
+            school_id=ids["school"],
+            period_id=ids["period"],
+            receipt_no="ACC-R-3",
+            external_reference="ACC-P-3",
+            payer_name="New payer",
+            channel="cash",
+            amount=Decimal("30"),
+            received_at=datetime(2027, 5, 24, 22, 30, tzinfo=UTC),
+        )
+        session.add(receipt)
+        session.flush()
+        refund = Payment(
+            school_id=ids["school"],
+            period_id=ids["period"],
+            receipt_no="ACC-R-4",
+            external_reference="ACC-P-4",
+            payer_name="New payer",
+            channel="cash",
+            amount=Decimal("-5"),
+            transaction_type="refund",
+            original_payment_id=receipt.id,
+            received_at=datetime(2027, 5, 24, 23, 0, tzinfo=UTC),
+        )
+        session.add(refund)
+        session.flush()
+        session.add_all(
+            [
+                PaymentAllocation(
+                    payment_id=receipt.id, student_id=ids["student"], amount=Decimal("10")
+                ),
+                PaymentAllocation(
+                    payment_id=receipt.id, student_id=ids["student"], amount=Decimal("20")
+                ),
+                PaymentAllocation(
+                    payment_id=refund.id, student_id=ids["student"], amount=Decimal("-5")
+                ),
+            ]
+        )
+        session.commit()
+
+    parameters = {
+        "school_id": str(ids["school"]),
+        "period_id": str(ids["period"]),
+        "start_date": "2027-05-25",
+        "end_date": "2027-05-25",
+    }
+    report = client.get("/api/v1/reports/centre/collections_daily", params=parameters)
+    assert report.status_code == 200, report.text
+    assert report.json()["rows"] == [
+        {"group": "2027-05-25", "receipts": 3, "amount": 125.0}
+    ]
+    url = "/api/v1/reports/centre/collections_daily/details"
+    first = client.get(
+        url, params={**parameters, "day": "2027-05-25", "page_size": 2}
+    )
+    assert first.status_code == 200, first.text
+    payload = first.json()
+    assert payload["receipts"] == 3
+    assert payload["net_collected"] == 125.0
+    assert payload["pages"] == 2
+    assert payload["items"][0]["transaction_type"] == "receipt"
+    assert payload["items"][1]["transaction_type"] == "refund"
+    assert payload["items"][1]["original_receipt_no"] == "ACC-R-3"
+    assert payload["items"][1]["amount"] == -5.0
+    second = client.get(
+        url, params={**parameters, "day": "2027-05-25", "page_size": 2, "page": 2}
+    )
+    assert second.status_code == 200, second.text
+    assert sum(row["amount"] for row in payload["items"] + second.json()["items"]) == 125.0
+    assert second.json()["items"][0]["receipt_no"] == "ACC-R-3"
+    assert second.json()["items"][0]["amount"] == 30.0
+    assert second.json()["items"][0]["allocations"][0]["amount"] == 30.0

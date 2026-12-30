@@ -30,6 +30,13 @@ redeployed; verify the deployed build separately before demonstrating it.
 
 ### Verification history
 
+- On 2026-12-30, Daily collections gained a selectable Uganda-business-day
+  drill-down showing receipt time, payer, learner, channel, reference and
+  correction type. Its details use the same allocations and filters as the
+  aggregate, including negative refunds/reversals, and are restricted to
+  authorized report readers. The full backend suite (191 passed, one skipped),
+  Ruff, web lint, TypeScript and the 55-route production build pass locally.
+  A signed-in visual check and deployment are still outstanding.
 - On 2026-12-29, daily bursar navigation was simplified across the sidebar,
   overview, learner registry, class billing, and overdue worklist. Secondary
   setup and control routes remain available in expandable groups; the arrears

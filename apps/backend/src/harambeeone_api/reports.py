@@ -4,8 +4,9 @@ import uuid
 from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -42,9 +43,14 @@ from harambeeone_api.pilot import require_pilot_feature
 router = APIRouter(prefix="/api/v1/reports", tags=["reports"])
 
 ZERO = Decimal("0")
+KAMPALA = ZoneInfo("Africa/Kampala")
 
 REPORT_CATALOG = [
-    ("collections_daily", "Daily collections", "Posted receipts grouped by business day."),
+    (
+        "collections_daily",
+        "Daily collections",
+        "Posted receipts, refunds and reversals grouped by Uganda business day.",
+    ),
     ("collections_cashier", "Cashier collections", "Posted receipts grouped by cashier."),
     (
         "collections_channel",
@@ -98,13 +104,19 @@ REPORT_CATALOG = [
 REPORT_META = {key: (title, description) for key, title, description in REPORT_CATALOG}
 
 
-def _date_bounds(start_date: date, end_date: date) -> tuple[datetime, datetime]:
+def _date_bounds(
+    start_date: date, end_date: date, *, timezone=UTC
+) -> tuple[datetime, datetime]:
     if end_date < start_date:
         raise HTTPException(status_code=422, detail="End date must be on or after start date")
     return (
-        datetime.combine(start_date, time.min, tzinfo=UTC),
-        datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=UTC),
+        datetime.combine(start_date, time.min, tzinfo=timezone).astimezone(UTC),
+        datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=timezone).astimezone(UTC),
     )
+
+
+def _utc_datetime(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 def _validate_filters(
@@ -223,7 +235,9 @@ def _collection_report(
     if channel:
         payments = [row for row in payments if row[0].channel == channel]
     group_key = {
-        "collections_daily": lambda payment, learner: payment.received_at.date().isoformat(),
+        "collections_daily": lambda payment, learner: (
+            _utc_datetime(payment.received_at).astimezone(KAMPALA).date().isoformat()
+        ),
         "collections_cashier": lambda payment, learner: payment.created_by or "System",
         "collections_channel": lambda payment, learner: payment.channel.replace("_", " ").title(),
         "collections_class": lambda payment, learner: learner["class"],
@@ -246,12 +260,26 @@ def _collection_report(
     total = sum((item["amount"] for item in rows), ZERO)
     return (
         [
-            {"key": "group", "label": "Group", "format": "text"},
-            {"key": "receipts", "label": "Receipts", "format": "number"},
+            {
+                "key": "group",
+                "label": "Date (Uganda)" if report_type == "collections_daily" else "Group",
+                "format": "text",
+            },
+            {
+                "key": "receipts",
+                "label": "Transactions" if report_type == "collections_daily" else "Receipts",
+                "format": "number",
+            },
             {"key": "amount", "label": "Net collected", "format": "money"},
         ],
         rows,
-        [_money_metric("Net collected", total), _number_metric("Receipts", len(receipts))],
+        [
+            _money_metric("Net collected", total),
+            _number_metric(
+                "Transactions" if report_type == "collections_daily" else "Receipts",
+                len(receipts),
+            ),
+        ],
     )
 
 
@@ -271,7 +299,9 @@ def _centre_report(
         raise HTTPException(status_code=404, detail="Unknown report type")
     context.assert_school(school_id)
     period = resolve_period(session, school_id=school_id, period_id=period_id)
-    start, end = _date_bounds(start_date, end_date)
+    start, end = _date_bounds(
+        start_date, end_date, timezone=KAMPALA if report_type == "collections_daily" else UTC
+    )
     _validate_filters(session, school_id, class_id, stream_id)
     learners = _learner_context(session, school_id, period.id, class_id, stream_id)
     columns: list[dict]
@@ -766,6 +796,105 @@ def report_catalog(
             }
             for item in classes
         ],
+    }
+
+
+@router.get("/centre/collections_daily/details")
+def collection_day_details(
+    school_id: uuid.UUID,
+    period_id: uuid.UUID,
+    start_date: date,
+    end_date: date,
+    day: date,
+    class_id: uuid.UUID | None = None,
+    stream_id: uuid.UUID | None = None,
+    channel: str | None = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(25, ge=1, le=100),
+    session: Session = Depends(get_session),
+    context: SchoolContext = Depends(require_permission("reports:read")),
+):
+    context.assert_school(school_id)
+    period = resolve_period(session, school_id=school_id, period_id=period_id)
+    _date_bounds(start_date, end_date, timezone=KAMPALA)
+    if not start_date <= day <= end_date:
+        raise HTTPException(status_code=422, detail="Choose a day within the report dates")
+    _validate_filters(session, school_id, class_id, stream_id)
+    learners = _learner_context(session, school_id, period.id, class_id, stream_id)
+    start, end = _date_bounds(day, day, timezone=KAMPALA)
+    payments = session.execute(
+        select(Payment, PaymentAllocation)
+        .join(PaymentAllocation, PaymentAllocation.payment_id == Payment.id)
+        .where(
+            Payment.school_id == school_id,
+            Payment.period_id == period.id,
+            Payment.received_at >= start,
+            Payment.received_at < end,
+            PaymentAllocation.student_id.in_(learners),
+        )
+        .order_by(Payment.received_at.desc(), Payment.id.desc())
+    ).all()
+
+    grouped: dict[uuid.UUID, dict] = {}
+    for payment, allocation in payments:
+        if channel and payment.channel != channel:
+            continue
+        item = grouped.setdefault(
+            payment.id,
+            {
+                "id": payment.id,
+                "received_at": _utc_datetime(payment.received_at).isoformat(),
+                "receipt_no": payment.receipt_no,
+                "source_reference": payment.external_reference,
+                "payer_name": payment.payer_name,
+                "channel": payment.channel,
+                "transaction_type": payment.transaction_type,
+                "original_payment_id": payment.original_payment_id,
+                "receipt_amount": payment.amount,
+                "amount": ZERO,
+                "allocations": {},
+            },
+        )
+        item["amount"] += allocation.amount
+        learner = learners[allocation.student_id]
+        allocation_item = item["allocations"].setdefault(
+            allocation.student_id,
+            {
+                "student_id": allocation.student_id,
+                "learner": learner["learner"],
+                "admission_no": learner["admission_no"],
+                "amount": ZERO,
+            },
+        )
+        allocation_item["amount"] += allocation.amount
+
+    rows = list(grouped.values())
+    total = sum((item["amount"] for item in rows), ZERO)
+    selected = rows[(page - 1) * page_size : page * page_size]
+    original_ids = {item["original_payment_id"] for item in selected if item["original_payment_id"]}
+    original_receipts = (
+        dict(
+            session.execute(
+                select(Payment.id, Payment.receipt_no).where(
+                    Payment.school_id == school_id, Payment.id.in_(original_ids)
+                )
+            ).all()
+        )
+        if original_ids
+        else {}
+    )
+    for item in selected:
+        item["original_receipt_no"] = original_receipts.get(item.pop("original_payment_id"))
+        item["allocations"] = list(item["allocations"].values())
+    return {
+        "day": day,
+        "time_zone": "Africa/Kampala",
+        "receipts": len(rows),
+        "net_collected": total,
+        "page": page,
+        "page_size": page_size,
+        "pages": (len(rows) + page_size - 1) // page_size,
+        "items": selected,
     }
 
 

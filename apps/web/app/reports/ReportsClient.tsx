@@ -1,12 +1,13 @@
 'use client';
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
-import { Download, FileSpreadsheet, Printer, RefreshCw } from 'lucide-react';
+import { ChevronDown, Download, FileSpreadsheet, Printer, RefreshCw } from 'lucide-react';
 import { MetricCard, PageHeader, SectionHeader, Status } from '@/components/ui';
 import { clientFetch as fetch } from '@/lib/api/client';
 import { getSelectedPeriod, type AcademicPeriod } from '@/lib/period';
 import { getPrimarySchool, type School } from '@/lib/school';
 import { getPilotStatus, pilotBlocks, type PilotStatus } from '@/lib/pilot';
+import DailyCollectionDetails from './DailyCollectionDetails';
 
 const API = '/api/backend';
 type ReportOption = { key:string; title:string; description:string };
@@ -33,6 +34,7 @@ export default function ReportsClient() {
   const [classId,setClassId] = useState(''), [streamId,setStreamId] = useState(''), [channel,setChannel] = useState('');
   const [loading,setLoading] = useState(true), [exporting,setExporting] = useState(false), [error,setError] = useState('');
   const [pilotStatus,setPilotStatus] = useState<PilotStatus|null>(null);
+  const [selectedDay,setSelectedDay] = useState<string|null>(null);
 
   const reportUrl = useCallback((kind:string, exportCsv=false) => {
     if (!school || !period) return '';
@@ -43,7 +45,7 @@ export default function ReportsClient() {
 
   const loadReport = useCallback(async (kind:string) => {
     const url = reportUrl(kind); if (!url) return;
-    setLoading(true); setError('');
+    setLoading(true); setError(''); setSelectedDay(null);
     try {
       const response = await fetch(url,{cache:'no-store'});
       const body = await response.json().catch(() => null) as Report|{detail?:string}|null;
@@ -91,7 +93,23 @@ export default function ReportsClient() {
     {report&&<><header className="report-print-heading"><small>{school?.name} · {period?.academic_year_name} · {period?.name}</small><h2>{report.title}</h2><p>{report.description}</p><time>{new Date(report.generated_at).toLocaleString('en-UG')}</time></header>
       <section className="metric-grid report-metrics">{report.metrics.slice(0,4).map((metric,index)=><MetricCard key={metric.label} icon={FileSpreadsheet} label={metric.label} value={metric.format==='money'?money(metric.value):Number(metric.value).toLocaleString('en-UG')} note={metric.note||`${report.start_date} to ${report.end_date}`} tone={index===0?'green':index===2?'amber':index===3?'blue':undefined}/>)}</section>
       {report.note&&<div className="notice report-note">{report.note}</div>}
-      <section className="panel report-register"><SectionHeader title={report.title} subtitle={`${report.row_count.toLocaleString('en-UG')} rows · ${report.start_date} to ${report.end_date}`}/><div className="table-wrap"><table className="data-table report-table"><thead><tr>{report.columns.map(column=><th key={column.key}>{column.label}</th>)}</tr></thead><tbody>{report.rows.map((row,index)=><tr key={`${report.report_type}-${index}`}>{report.columns.map(column=><td className={column.format==='money'?'amount':''} key={column.key}>{column.format==='status'?<Status tone={String(row[column.key]).toLowerCase().includes('reconciled')||String(row[column.key]).toLowerCase().includes('signed')?'success':'warning'}>{displayValue(column,row[column.key])}</Status>:displayValue(column,row[column.key])}</td>)}</tr>)}{!loading&&!report.rows.length&&<tr><td colSpan={report.columns.length}><div className="empty-register"><FileSpreadsheet/><strong>No records for this report</strong><span>Change the filters or period, then generate the report again.</span></div></td></tr>}</tbody></table></div></section>
+      <section className="panel report-register">
+        <SectionHeader title={report.title} subtitle={`${report.row_count.toLocaleString('en-UG')} rows · ${report.start_date} to ${report.end_date}`}/>
+        {report.report_type==='collections_daily'&&<p className="report-drilldown-hint no-print">Select a day to see its payment times, payer and learner names, references, and corrections.</p>}
+        <div className="table-wrap"><table className={`data-table report-table${report.report_type==='collections_daily'?' daily-report-table':''}`}>
+          <thead><tr>{report.columns.map(column=><th key={column.key}>{column.label}</th>)}</tr></thead>
+          <tbody>{report.rows.map((row,index)=><tr key={`${report.report_type}-${index}`} className={report.report_type==='collections_daily'&&selectedDay===row.group?'report-day-selected':''}>
+            {report.columns.map(column=><td className={column.format==='money'?'amount':''} key={column.key}>
+              {report.report_type==='collections_daily'&&column.key==='group'
+                ? <><button type="button" className="report-day-trigger no-print" aria-expanded={selectedDay===row.group} aria-label={`View transactions for ${row.group}`} onClick={()=>setSelectedDay(current=>current===row.group?null:String(row.group))}>{displayValue(column,row[column.key])}<ChevronDown size={15}/></button><span className="report-print-day">{displayValue(column,row[column.key])}</span></>
+                : column.format==='status'
+                  ? <Status tone={String(row[column.key]).toLowerCase().includes('reconciled')||String(row[column.key]).toLowerCase().includes('signed')?'success':'warning'}>{displayValue(column,row[column.key])}</Status>
+                  : displayValue(column,row[column.key])}
+            </td>)}
+          </tr>)}{!loading&&!report.rows.length&&<tr><td colSpan={report.columns.length}><div className="empty-register"><FileSpreadsheet/><strong>No records for this report</strong><span>Change the filters or period, then generate the report again.</span></div></td></tr>}</tbody>
+        </table></div>
+      </section>
+      {report.report_type==='collections_daily'&&selectedDay&&<DailyCollectionDetails key={selectedDay} baseUrl={reportUrl('collections_daily')} day={selectedDay} onClose={()=>setSelectedDay(null)}/>}
     </>}
     {loading&&!report&&<div className="panel report-loading"><RefreshCw size={20}/><strong>Preparing the report</strong><span>Calculating authoritative totals…</span></div>}
   </div>;
