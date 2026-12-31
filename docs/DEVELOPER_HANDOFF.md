@@ -1,5 +1,12 @@
 # HarambeeOne Developer Handoff
 
+> **Historical snapshot (25 October 2026).** The branch, commit, migration head,
+> test counts, deployment state, and “what remains” below describe that date,
+> not the current repository. Start with the [current project guide](PROJECT_GUIDE.md)
+> and [roadmap](MVP_ROADMAP.md) before relying on this handoff. In particular,
+> Stellar Testnet donations now exist as a demo-only workflow, while real-data
+> and real-money production approval remain outstanding.
+
 **Handoff date:** 25 October 2026
 
 **Verified branch:** `master`

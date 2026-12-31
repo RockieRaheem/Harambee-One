@@ -499,6 +499,7 @@ Funding integrations must preserve the bursar ledger, tenant, audit, and privacy
 
 ## Documentation
 
+- [Project guide for school reviewers, donors, developers, and auditors](docs/PROJECT_GUIDE.md)
 - [Developer handoff](docs/DEVELOPER_HANDOFF.md)
 - [Canonical MVP roadmap](docs/MVP_ROADMAP.md)
 - [Harambee Support expansion plan](docs/HARAMBEE_SUPPORT_EXPANSION_PLAN.md)

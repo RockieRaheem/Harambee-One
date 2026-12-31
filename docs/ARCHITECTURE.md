@@ -2,13 +2,13 @@
 
 ## Product boundary
 
-HarambeeOne has one active product area: **Bursar Operations**. It covers the minimum learner identity and placement data needed for finance, fee setup, learner ledgers, collections, receipts, arrears, statement reconciliation, finance reports and audit evidence.
+HarambeeOne is led by **Bursar Operations**. It covers the minimum learner identity and placement data needed for finance, fee setup, learner ledgers, collections, receipts, arrears, statement reconciliation, finance reports and audit evidence. **Harambee Support** is an implemented, consent-controlled companion workflow for verified learner obligations, published campaigns, and test-only Stellar donations. See the [current project guide](PROJECT_GUIDE.md) for the complete reviewer and developer journey.
 
-Sponsor administration and programmable settlement are deferred product areas. They must not expand the active interface or implementation workload until the bursar product passes its end-to-end completion gate. General school administration and academics remain outside the product.
+Production sponsor administration and programmable or real-money settlement are deferred product areas. General school administration and academics remain outside the product.
 
 ## Delivery gate
 
-Sponsor and settlement development can resume only after learner accounts, fee setup, collections, receipts, arrears, reconciliation, reporting and audit workflows are complete, production-built and covered by backend verification.
+Backend and build verification do not by themselves clear deployment, isolated signed-in browser, recovery, privacy, security, or regulated-payment gates. [Production readiness](PRODUCTION_READINESS.md) and the [roadmap](MVP_ROADMAP.md) record the remaining evidence.
 
 ## Core rule
 
@@ -30,7 +30,9 @@ Next.js browser interface
   -> Supabase PostgreSQL ledger, tenant controls, and audit evidence
 ```
 
-Supabase Auth provides the session identity, but operational authorization is derived by FastAPI from school membership and resource ownership. Provider adapters connect SchoolPay, banks, Mobile Money, and future messaging services without becoming the financial system of record.
+Supabase Auth provides the session identity, but operational authorization is derived by FastAPI from school membership and resource ownership. SchoolPay, bank and Mobile Money channels can be recorded and reconciled against evidence; automated provider collection and messaging are not claimed as live integrations. Neither a provider nor a wallet becomes the school financial system of record.
+
+The optional Stellar Testnet path sends native test XLM directly from a donor wallet to a school-owned wallet; FastAPI verifies the Testnet proof before posting local school credit. It is not a smart contract, production payment rail, or on-chain mirror of the school audit register.
 
 ## Period close boundary
 
@@ -38,7 +40,7 @@ Closing a period is a database transaction, not a visual status change. The serv
 
 ## Repository boundaries
 
-The active runtime is the Next.js web app and FastAPI backend. Supabase PostgreSQL remains the private financial authority, including contribution settlement and immutable audit evidence. See the [repository guide](REPOSITORY_GUIDE.md) for detailed ownership.
+The active runtime is the Next.js web app and FastAPI backend. Supabase PostgreSQL remains the private financial authority, including contribution settlement and immutable audit evidence. See the [project guide](PROJECT_GUIDE.md) for detailed ownership.
 
 ## Automation boundary
 
