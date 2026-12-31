@@ -885,13 +885,15 @@ def report_catalog(
     }
 
 
-@router.get("/centre/collections_daily/details")
-def collection_day_details(
+@router.get("/centre/{report_type}/details")
+def collection_group_details(
+    report_type: Literal["collections_daily", "collections_weekly", "collections_monthly"],
     school_id: uuid.UUID,
     period_id: uuid.UUID,
     start_date: date,
     end_date: date,
-    day: date,
+    day: date | None = None,
+    group_start: date | None = None,
     class_id: uuid.UUID | None = None,
     stream_id: uuid.UUID | None = None,
     channel: str | None = None,
@@ -903,11 +905,28 @@ def collection_day_details(
     context.assert_school(school_id)
     period = resolve_period(session, school_id=school_id, period_id=period_id)
     _date_bounds(start_date, end_date, timezone=KAMPALA)
-    if not start_date <= day <= end_date:
-        raise HTTPException(status_code=422, detail="Choose a day within the report dates")
+    if day is not None and group_start is not None and day != group_start:
+        raise HTTPException(status_code=422, detail="Choose one collection period")
+    selected_start = group_start or day
+    if selected_start is None:
+        raise HTTPException(status_code=422, detail="Choose a collection period")
+    if report_type == "collections_daily":
+        group_end = selected_start + timedelta(days=1)
+    elif report_type == "collections_weekly":
+        if selected_start.weekday() != 0:
+            raise HTTPException(status_code=422, detail="Choose a Monday for weekly collections")
+        group_end = selected_start + timedelta(days=7)
+    else:
+        if selected_start.day != 1:
+            raise HTTPException(status_code=422, detail="Choose the first day of a month")
+        group_end = (selected_start.replace(day=28) + timedelta(days=4)).replace(day=1)
+    if selected_start > end_date or group_end <= start_date:
+        raise HTTPException(status_code=422, detail="Choose a period within the report dates")
+    visible_start = max(start_date, selected_start)
+    visible_end = min(end_date, group_end - timedelta(days=1))
     _validate_filters(session, school_id, class_id, stream_id)
     learners = _learner_context(session, school_id, period.id, class_id, stream_id)
-    start, end = _date_bounds(day, day, timezone=KAMPALA)
+    start, end = _date_bounds(visible_start, visible_end, timezone=KAMPALA)
     payments = session.execute(
         select(Payment, PaymentAllocation)
         .join(PaymentAllocation, PaymentAllocation.payment_id == Payment.id)
@@ -973,7 +992,10 @@ def collection_day_details(
         item["original_receipt_no"] = original_receipts.get(item.pop("original_payment_id"))
         item["allocations"] = list(item["allocations"].values())
     return {
-        "day": day,
+        "day": selected_start,
+        "group_start": selected_start,
+        "start_date": visible_start,
+        "end_date": visible_end,
         "time_zone": "Africa/Kampala",
         "receipts": len(rows),
         "net_collected": total,

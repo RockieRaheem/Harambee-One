@@ -26,7 +26,9 @@ type Transaction = {
   allocations: Allocation[];
 };
 type Details = {
-  day: string;
+  group_start: string;
+  start_date: string;
+  end_date: string;
   time_zone: string;
   receipts: number;
   net_collected: number;
@@ -37,11 +39,11 @@ type Details = {
 
 const money = (value: number) =>
   `UGX ${Number(value).toLocaleString('en-UG', { maximumFractionDigits: 0 })}`;
-const time = (value: string) =>
+const dateTime = (value: string) =>
   new Intl.DateTimeFormat('en-UG', {
     timeZone: 'Africa/Kampala',
-    hour: '2-digit',
-    minute: '2-digit',
+    dateStyle: 'medium',
+    timeStyle: 'short',
   }).format(new Date(value));
 const dayLabel = (value: string) =>
   new Intl.DateTimeFormat('en-UG', {
@@ -52,14 +54,26 @@ const dayLabel = (value: string) =>
     year: 'numeric',
   }).format(new Date(`${value}T12:00:00Z`));
 const readable = (value: string) => value.replaceAll('_', ' ');
+export type CollectionType = 'collections_daily' | 'collections_weekly' | 'collections_monthly';
+const periodLabel = (reportType: CollectionType, start: string) => {
+  if (reportType === 'collections_daily') return dayLabel(start);
+  if (reportType === 'collections_weekly') return `Week of ${dayLabel(start)}`;
+  return new Intl.DateTimeFormat('en-UG', {
+    timeZone: 'Africa/Kampala',
+    month: 'long',
+    year: 'numeric',
+  }).format(new Date(`${start}T12:00:00Z`));
+};
 
-export default function DailyCollectionDetails({
+export default function CollectionGroupDetails({
   baseUrl,
-  day,
+  groupStart,
+  reportType,
   onClose,
 }: {
   baseUrl: string;
-  day: string;
+  groupStart: string;
+  reportType: CollectionType;
   onClose: () => void;
 }) {
   const [page, setPage] = useState(1);
@@ -115,7 +129,7 @@ export default function DailyCollectionDetails({
       try {
         const url = new URL(baseUrl, window.location.origin);
         url.pathname += '/details';
-        url.searchParams.set('day', day);
+        url.searchParams.set('group_start', groupStart);
         url.searchParams.set('page', String(page));
         const response = await fetch(url.toString(), {
           cache: 'no-store',
@@ -126,7 +140,7 @@ export default function DailyCollectionDetails({
           throw new Error(
             typeof body?.detail === 'string'
               ? body.detail
-              : 'The transactions for this day could not be loaded.',
+              : 'The transactions for this period could not be loaded.',
           );
         }
         if (!controller.signal.aborted) setDetails(body as Details);
@@ -135,7 +149,7 @@ export default function DailyCollectionDetails({
           setError(
             reason instanceof Error
               ? reason.message
-              : 'The transactions for this day could not be loaded.',
+              : 'The transactions for this period could not be loaded.',
           );
           setDetails(null);
         }
@@ -145,7 +159,7 @@ export default function DailyCollectionDetails({
     }
     void load();
     return () => controller.abort();
-  }, [baseUrl, day, page, retry]);
+  }, [baseUrl, groupStart, page, retry]);
 
   useEffect(() => {
     dialogRef.current?.scrollTo(0, 0);
@@ -156,11 +170,11 @@ export default function DailyCollectionDetails({
       <section ref={dialogRef} id="report-day-dialog" className="report-day-details" role="dialog" aria-modal="true" aria-labelledby="report-day-title" aria-describedby="report-day-description" tabIndex={-1}>
       <header className="report-day-heading">
         <div>
-          <span className="eyebrow">Daily collections detail</span>
-          <h3 id="report-day-title">{dayLabel(day)}</h3>
-          <p id="report-day-description">Times shown in Uganda time (EAT). Refunds and reversals reduce the net total.</p>
+          <span className="eyebrow">Collections detail</span>
+          <h3 id="report-day-title">{periodLabel(reportType, groupStart)}</h3>
+          <p id="report-day-description">Only transactions within the selected report dates are shown. Dates and times use Uganda time (EAT). Refunds and reversals reduce the net total.</p>
         </div>
-        <button ref={closeRef} type="button" className="btn" onClick={onClose} aria-label="Close day details">
+        <button ref={closeRef} type="button" className="btn" onClick={onClose} aria-label="Close collection details">
           <X size={16} /> Close
         </button>
       </header>
@@ -171,15 +185,16 @@ export default function DailyCollectionDetails({
           <div className="report-day-summary">
             <span>{details.receipts.toLocaleString('en-UG')} transaction{details.receipts === 1 ? '' : 's'}</span>
             <strong>{money(details.net_collected)} net collected</strong>
+            <span>{details.start_date} to {details.end_date}</span>
           </div>
           {details.items.length ? (
             <div className="table-wrap">
               <table className="data-table report-day-table">
-                <thead><tr><th>Time</th><th>Transaction</th><th>Payer</th><th>Learner account</th><th>Channel & reference</th><th>Amount in report</th></tr></thead>
+                <thead><tr><th>When (Uganda)</th><th>Transaction</th><th>Payer</th><th>Learner account</th><th>Channel & reference</th><th>Amount in report</th></tr></thead>
                 <tbody>
                   {details.items.map(item => (
                     <tr key={item.id}>
-                      <td data-label="Time">{time(item.received_at)}</td>
+                      <td data-label="When (Uganda)">{dateTime(item.received_at)}</td>
                       <td data-label="Transaction" className="entity"><strong>{item.receipt_no}</strong><small>{readable(item.transaction_type)}{item.original_receipt_no ? ` · Corrects ${item.original_receipt_no}` : ''}</small></td>
                       <td data-label="Payer">{item.payer_name || 'Not recorded'}</td>
                       <td data-label="Learner account">
@@ -199,7 +214,7 @@ export default function DailyCollectionDetails({
                 </tbody>
               </table>
             </div>
-          ) : <p className="report-day-state">No transactions match this day and the current report filters.</p>}
+          ) : <p className="report-day-state">No transactions match this period and the current report filters.</p>}
           {details.pages > 1 && (
             <nav className="report-day-pages" aria-label="Transaction pages">
               <button type="button" className="btn" disabled={page <= 1} onClick={() => setPage(value => value - 1)}><ArrowLeft size={15} /> Previous</button>

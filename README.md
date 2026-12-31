@@ -30,6 +30,13 @@ redeployed; verify the deployed build separately before demonstrating it.
 
 ### Verification history
 
+- On 2026-12-31, daily, weekly, and monthly collection rows now open the
+  same paginated, authorized transaction dialog. Weekly/monthly details
+  respect the report's selected Uganda-local date range, even when only part
+  of the week or month is included, and show each receipt's date and time.
+  The full backend suite (194 passed, one skipped), Ruff, web lint,
+  TypeScript, and the production build passed locally. Signed-in browser
+  acceptance and deployment remain outstanding.
 - On 2026-12-31, dated reports now open newest first and collections can be
   grouped by Uganda day, week, or month. The report centre offers class,
   stream, channel, date, row-amount, and sort controls; its CSV uses the same

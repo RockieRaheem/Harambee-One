@@ -7,7 +7,7 @@ import { clientFetch as fetch } from '@/lib/api/client';
 import { getSelectedPeriod, type AcademicPeriod } from '@/lib/period';
 import { getPrimarySchool, type School } from '@/lib/school';
 import { getPilotStatus, pilotBlocks, type PilotStatus } from '@/lib/pilot';
-import DailyCollectionDetails from './DailyCollectionDetails';
+import CollectionGroupDetails, { type CollectionType } from './CollectionGroupDetails';
 
 const API = '/api/backend';
 type ReportOption = { key:string; title:string; description:string };
@@ -21,6 +21,8 @@ type AppliedFilters = { reportType:string; start:string; end:string; classId:str
 
 const money = (value:string|number|null|undefined) => `UGX ${Number(value ?? 0).toLocaleString('en-UG', {maximumFractionDigits:0})}`;
 const channels = [['cash','Cash'],['bank_transfer','Bank transfer'],['mobile_money','Mobile money'],['schoolpay','SchoolPay'],['card','Card'],['other','Other']];
+const isCollectionReport = (type:string):type is CollectionType =>
+  type==='collections_daily'||type==='collections_weekly'||type==='collections_monthly';
 function displayValue(column:Column, value:string|number|null) {
   if (column.format === 'money') return money(value);
   if (column.format === 'number') return Number(value ?? 0).toLocaleString('en-UG');
@@ -38,9 +40,9 @@ export default function ReportsClient() {
   const [applied,setApplied] = useState<AppliedFilters|null>(null);
   const [loading,setLoading] = useState(true), [exporting,setExporting] = useState(false), [error,setError] = useState('');
   const [pilotStatus,setPilotStatus] = useState<PilotStatus|null>(null);
-  const [selectedDay,setSelectedDay] = useState<string|null>(null);
+  const [selectedGroup,setSelectedGroup] = useState<string|null>(null);
   const reportRequest = useRef(0);
-  const closeDay = useCallback(()=>setSelectedDay(null),[]);
+  const closeGroup = useCallback(()=>setSelectedGroup(null),[]);
 
   const reportUrl = useCallback((kind:string, exportCsv=false) => {
     if (!school || !period || !applied) return '';
@@ -57,7 +59,7 @@ export default function ReportsClient() {
   const loadReport = useCallback(async (kind:string) => {
     const url = reportUrl(kind); if (!url) return;
     const request = ++reportRequest.current;
-    setLoading(true); setError(''); setSelectedDay(null); setReport(null);
+    setLoading(true); setError(''); setSelectedGroup(null); setReport(null);
     try {
       const response = await fetch(url,{cache:'no-store'});
       const body = await response.json().catch(() => null) as Report|{detail?:string}|null;
@@ -128,13 +130,13 @@ export default function ReportsClient() {
       <p className="report-amount-hint no-print">Dated reports open newest first. Amount limits use each row&apos;s <strong>{report.amount_column?.label??'amount'}</strong>; summary cards retain the full date, class and channel scope. The table and CSV reflect the limits.</p>
       <section className="panel report-register">
         <SectionHeader title={report.title} subtitle={`${report.row_count.toLocaleString('en-UG')} rows · ${report.start_date} to ${report.end_date}`}/>
-        {report.report_type==='collections_daily'&&<p className="report-drilldown-hint no-print">Select any day to open its transactions, payer and learner names, references, and corrections in a separate view.</p>}
-        <div className="table-wrap"><table className={`data-table report-table${report.report_type==='collections_daily'?' daily-report-table':''}`}>
+        {isCollectionReport(report.report_type)&&<p className="report-drilldown-hint no-print">Select any {report.report_type==='collections_daily'?'day':report.report_type==='collections_weekly'?'week':'month'} to inspect its transactions, payer and learner names, references, and corrections.</p>}
+        <div className="table-wrap"><table className={`data-table report-table${isCollectionReport(report.report_type)?' daily-report-table':''}`}>
           <thead><tr>{report.columns.map(column=><th key={column.key}>{column.label}</th>)}</tr></thead>
-          <tbody>{report.rows.map((row,index)=><tr key={`${report.report_type}-${index}`} className={report.report_type==='collections_daily'?`report-day-row ${selectedDay===row.group?'report-day-selected':''}`:''} onClick={report.report_type==='collections_daily' ? event=>{event.currentTarget.querySelector<HTMLButtonElement>('.report-day-trigger')?.focus();setSelectedDay(String(row.group));} : undefined}>
+          <tbody>{report.rows.map((row,index)=><tr key={`${report.report_type}-${index}`} className={isCollectionReport(report.report_type)?`report-day-row ${selectedGroup===row.group?'report-day-selected':''}`:''} onClick={isCollectionReport(report.report_type) ? event=>{event.currentTarget.querySelector<HTMLButtonElement>('.report-day-trigger')?.focus();setSelectedGroup(String(row.group));} : undefined}>
             {report.columns.map(column=><td className={column.format==='money'?'amount':''} key={column.key}>
-              {report.report_type==='collections_daily'&&column.key==='group'
-                ? <><button type="button" className="report-day-trigger no-print" aria-haspopup="dialog" aria-controls="report-day-dialog" aria-label={`Open transactions for ${row.group}`} onClick={event=>{event.stopPropagation();setSelectedDay(String(row.group));}}>{displayValue(column,row[column.key])}<span>View details</span><ArrowUpRight size={15}/></button><span className="report-print-day">{displayValue(column,row[column.key])}</span></>
+              {isCollectionReport(report.report_type)&&column.key==='group'
+                ? <><button type="button" className="report-day-trigger no-print" aria-haspopup="dialog" aria-controls="report-day-dialog" aria-label={`Open transactions for ${row.group}`} onClick={event=>{event.stopPropagation();setSelectedGroup(String(row.group));}}>{displayValue(column,row[column.key])}<span>View details</span><ArrowUpRight size={15}/></button><span className="report-print-day">{displayValue(column,row[column.key])}</span></>
                 : column.format==='status'
                   ? <Status tone={String(row[column.key]).toLowerCase().includes('reconciled')||String(row[column.key]).toLowerCase().includes('signed')?'success':'warning'}>{displayValue(column,row[column.key])}</Status>
                   : displayValue(column,row[column.key])}
@@ -142,7 +144,7 @@ export default function ReportsClient() {
           </tr>)}{!loading&&!report.rows.length&&<tr><td colSpan={report.columns.length}><div className="empty-register"><FileSpreadsheet/><strong>No records for this report</strong><span>Change the filters or period, then generate the report again.</span></div></td></tr>}</tbody>
         </table></div>
       </section>
-      {report.report_type==='collections_daily'&&selectedDay&&<DailyCollectionDetails key={selectedDay} baseUrl={reportUrl('collections_daily')} day={selectedDay} onClose={closeDay}/>}
+      {isCollectionReport(report.report_type)&&selectedGroup&&<CollectionGroupDetails key={`${report.report_type}-${selectedGroup}`} baseUrl={reportUrl(report.report_type)} reportType={report.report_type} groupStart={selectedGroup} onClose={closeGroup}/>}
     </>}
     {loading&&!report&&<div className="panel report-loading"><RefreshCw size={20}/><strong>Preparing the report</strong><span>Calculating authoritative totals…</span></div>}
   </div>;

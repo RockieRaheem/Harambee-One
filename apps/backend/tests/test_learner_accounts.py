@@ -738,12 +738,60 @@ def test_collection_views_sort_newest_and_keep_amount_filtered_csv_in_sync(
     assert [row["group"] for row in weekly.json()["rows"]] == [
         "2027-06-14", "2027-05-31", "2027-05-24"
     ]
+    partial = {
+        **parameters,
+        "start_date": "2027-06-01",
+        "end_date": "2027-06-15",
+    }
+    weekly_partial = client.get(
+        "/api/v1/reports/centre/collections_weekly", params=partial
+    )
+    assert weekly_partial.status_code == 200, weekly_partial.text
+    assert weekly_partial.json()["rows"] == [
+        {"group": "2027-05-31", "receipts": 1, "amount": 30.0}
+    ]
+    week_details_url = "/api/v1/reports/centre/collections_weekly/details"
+    week_details = client.get(
+        week_details_url, params={**partial, "group_start": "2027-05-31"}
+    )
+    assert week_details.status_code == 200, week_details.text
+    assert week_details.json()["start_date"] == "2027-06-01"
+    assert week_details.json()["end_date"] == "2027-06-06"
+    assert week_details.json()["receipts"] == 1
+    assert week_details.json()["net_collected"] == 30.0
+    assert week_details.json()["items"][0]["receipt_no"] == "ACC-R-JUNE-1"
+    assert client.get(
+        week_details_url, params={**partial, "group_start": "2027-06-01"}
+    ).status_code == 422
+    assert client.get(
+        week_details_url, params={**partial, "group_start": "2027-05-24"}
+    ).status_code == 422
     monthly_url = "/api/v1/reports/centre/collections_monthly"
     monthly = client.get(monthly_url, params=parameters)
     assert monthly.status_code == 200, monthly.text
     assert [(row["group"], row["amount"]) for row in monthly.json()["rows"]] == [
         ("2027-06-01", 80.0), ("2027-05-01", 100.0)
     ]
+    monthly_partial = client.get(monthly_url, params=partial)
+    assert monthly_partial.json()["rows"] == [
+        {"group": "2027-06-01", "receipts": 1, "amount": 30.0}
+    ]
+    month_details_url = monthly_url + "/details"
+    month_details = client.get(
+        month_details_url, params={**partial, "group_start": "2027-06-01"}
+    )
+    assert month_details.status_code == 200, month_details.text
+    assert month_details.json()["start_date"] == "2027-06-01"
+    assert month_details.json()["end_date"] == "2027-06-15"
+    assert month_details.json()["receipts"] == monthly_partial.json()["rows"][0]["receipts"]
+    assert month_details.json()["net_collected"] == monthly_partial.json()["rows"][0]["amount"]
+    assert client.get(
+        month_details_url, params={**partial, "group_start": "2027-06-02"}
+    ).status_code == 422
+    assert client.get(
+        month_details_url,
+        params={**partial, "group_start": "2027-06-01", "school_id": str(uuid.uuid4())},
+    ).status_code == 403
     filtered = client.get(
         monthly_url,
         params={**parameters, "min_amount": "70", "max_amount": "90"},
