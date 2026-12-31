@@ -30,6 +30,14 @@ redeployed; verify the deployed build separately before demonstrating it.
 
 ### Verification history
 
+- On 2026-12-31, dated reports now open newest first and collections can be
+  grouped by Uganda day, week, or month. The report centre offers class,
+  stream, channel, date, row-amount, and sort controls; its CSV uses the same
+  filtered rows, while summary cards retain their full selected scope.
+  The payment register also gained date, amount, and sort filters without
+  changing term-wide summary totals. The backend suite (194 passed, one
+  opt-in skip), Ruff, web lint, TypeScript, and the production build passed
+  locally. Signed-in visual acceptance and deployment remain outstanding.
 - On 2026-12-30, selecting a Daily collections row opens a dedicated,
   keyboard-accessible dialog instead of inserting details beneath the report.
   Each day shows its transactions in server-paginated pages of 25, with

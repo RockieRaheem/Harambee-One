@@ -48,3 +48,25 @@
     justify-content: flex-start;
   }
 }
+.register-date-filter,
+.register-amount-filter {
+  display: grid;
+  gap: 5px;
+  min-width: 120px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+}
+.register-date-filter .select-control,
+.register-amount-filter .select-control { width: 100%; }
+.receipt-filter-note {
+  margin: 0;
+  padding: 0 18px 12px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+@media (max-width: 560px) {
+  .register-date-filter,
+  .register-amount-filter { width: 100%; }
+}

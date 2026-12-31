@@ -2,9 +2,10 @@ import csv
 import hashlib
 import io
 import uuid
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
@@ -1847,12 +1848,24 @@ def payment_register(
     q: str | None = Query(default=None, max_length=100),
     channel: str | None = Query(default=None, max_length=30),
     transaction_type: Literal["receipt", "refund", "reversal"] | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    min_amount: Decimal | None = None,
+    max_amount: Decimal | None = None,
+    sort_by: Literal["received_at", "amount"] = "received_at",
+    sort_order: Literal["asc", "desc"] = "desc",
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
     session: Session = Depends(get_session),
     context: SchoolContext = Depends(require_permission("payments:read")),
 ) -> PaymentRegisterPage:
     context.assert_school(school_id)
+    if start_date and end_date and end_date < start_date:
+        raise HTTPException(status_code=422, detail="End date must be on or after start date")
+    if any(value is not None and not value.is_finite() for value in (min_amount, max_amount)):
+        raise HTTPException(status_code=422, detail="Amount limits must be finite numbers")
+    if min_amount is not None and max_amount is not None and min_amount > max_amount:
+        raise HTTPException(status_code=422, detail="Minimum amount must not exceed maximum")
     period = resolve_period(session, school_id=school_id, period_id=period_id)
     scope = (Payment.school_id == school_id, Payment.period_id == period.id)
     summary_row = session.execute(
@@ -1867,6 +1880,23 @@ def payment_register(
         filters.append(Payment.channel == channel)
     if transaction_type:
         filters.append(Payment.transaction_type == transaction_type)
+    kampala = ZoneInfo("Africa/Kampala")
+    if start_date:
+        lower_bound = datetime.combine(start_date, time.min, tzinfo=kampala).astimezone(UTC)
+        filters.append(
+            Payment.received_at >= lower_bound
+        )
+    if end_date:
+        upper_bound = datetime.combine(
+            end_date + timedelta(days=1), time.min, tzinfo=kampala
+        ).astimezone(UTC)
+        filters.append(
+            Payment.received_at < upper_bound
+        )
+    if min_amount is not None:
+        filters.append(Payment.amount >= min_amount)
+    if max_amount is not None:
+        filters.append(Payment.amount <= max_amount)
     if q and (term := q.strip()):
         escape_char = chr(92)
         escaped_term = (
@@ -1900,10 +1930,12 @@ def payment_register(
             )
         )
     total = session.scalar(select(func.count(Payment.id)).where(*filters)) or 0
+    sort_column = Payment.amount if sort_by == "amount" else Payment.received_at
+    ordered_column = sort_column.desc() if sort_order == "desc" else sort_column.asc()
     payments = session.scalars(
         select(Payment)
         .where(*filters)
-        .order_by(Payment.received_at.desc(), Payment.id.desc())
+        .order_by(ordered_column, Payment.id.desc())
         .limit(page_size)
         .offset((page - 1) * page_size)
     ).all()

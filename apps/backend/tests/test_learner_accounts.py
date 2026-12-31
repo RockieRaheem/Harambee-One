@@ -693,3 +693,80 @@ def test_daily_collection_details_include_split_receipts_and_corrections(
     assert second.json()["items"][0]["receipt_no"] == "ACC-R-3"
     assert second.json()["items"][0]["amount"] == 30.0
     assert second.json()["items"][0]["allocations"][0]["amount"] == 30.0
+
+
+def test_collection_views_sort_newest_and_keep_amount_filtered_csv_in_sync(
+    account_workspace,
+) -> None:
+    engine, _user_id, ids, client = account_workspace
+    with Session(engine) as session:
+        for receipt_no, received_at, amount in (
+            ("ACC-R-JUNE-1", datetime(2027, 6, 1, 8, tzinfo=UTC), Decimal("30")),
+            ("ACC-R-JUNE-2", datetime(2027, 6, 16, 8, tzinfo=UTC), Decimal("50")),
+        ):
+            payment = Payment(
+                school_id=ids["school"],
+                period_id=ids["period"],
+                receipt_no=receipt_no,
+                external_reference=receipt_no,
+                channel="cash",
+                amount=amount,
+                received_at=received_at,
+            )
+            session.add(payment)
+            session.flush()
+            session.add(
+                PaymentAllocation(
+                    payment_id=payment.id, student_id=ids["student"], amount=amount
+                )
+            )
+        session.commit()
+
+    parameters = {
+        "school_id": str(ids["school"]),
+        "period_id": str(ids["period"]),
+        "start_date": "2027-05-01",
+        "end_date": "2027-08-31",
+    }
+    daily = client.get("/api/v1/reports/centre/collections_daily", params=parameters)
+    assert daily.status_code == 200, daily.text
+    assert [row["group"] for row in daily.json()["rows"]] == [
+        "2027-06-16", "2027-06-01", "2027-05-25"
+    ]
+    weekly = client.get("/api/v1/reports/centre/collections_weekly", params=parameters)
+    assert weekly.status_code == 200, weekly.text
+    assert [row["group"] for row in weekly.json()["rows"]] == [
+        "2027-06-14", "2027-05-31", "2027-05-24"
+    ]
+    monthly_url = "/api/v1/reports/centre/collections_monthly"
+    monthly = client.get(monthly_url, params=parameters)
+    assert monthly.status_code == 200, monthly.text
+    assert [(row["group"], row["amount"]) for row in monthly.json()["rows"]] == [
+        ("2027-06-01", 80.0), ("2027-05-01", 100.0)
+    ]
+    filtered = client.get(
+        monthly_url,
+        params={**parameters, "min_amount": "70", "max_amount": "90"},
+    )
+    assert filtered.status_code == 200, filtered.text
+    assert filtered.json()["rows"] == [
+        {"group": "2027-06-01", "receipts": 2, "amount": 80.0}
+    ]
+    assert filtered.json()["metrics"][0]["value"] == 180.0
+    exported = client.get(
+        monthly_url + "/export.csv",
+        params={**parameters, "min_amount": "70", "max_amount": "90"},
+    )
+    assert exported.status_code == 200, exported.text
+    assert "2027-06-01,2,80" in exported.text
+    assert "2027-05-01" not in exported.text
+    by_amount = client.get(monthly_url, params={**parameters, "sort_by": "amount"})
+    assert [row["group"] for row in by_amount.json()["rows"]] == [
+        "2027-05-01", "2027-06-01"
+    ]
+    assert client.get(
+        monthly_url, params={**parameters, "sort_by": "not_a_column"}
+    ).status_code == 422
+    assert client.get(
+        monthly_url, params={**parameters, "min_amount": "90", "max_amount": "80"}
+    ).status_code == 422

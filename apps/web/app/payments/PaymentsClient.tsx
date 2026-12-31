@@ -20,6 +20,8 @@ type Obligations={student_id:string;fees:{label:string;billed:string;paid:string
 type Channel={id:string;code:string;label:string;channel_type:string;requires_reference:boolean;is_active:boolean};
 
 type RegisterPage={items:Payment[];total:number;page:number;page_size:number;summary:{receipts:number;corrections:number;net_collected:string}};
+type ReceiptFilters={startDate:string;endDate:string;minAmount:string;maxAmount:string;sortBy:'received_at'|'amount';sortOrder:'asc'|'desc'};
+const EMPTY_RECEIPT_FILTERS:ReceiptFilters={startDate:'',endDate:'',minAmount:'',maxAmount:'',sortBy:'received_at',sortOrder:'desc'};
 
 export default function PaymentsClient(){
   const router=useRouter();
@@ -27,6 +29,7 @@ export default function PaymentsClient(){
   const [register,setRegister]=useState<RegisterPage|null>(null),[channels,setChannels]=useState<Channel[]>([]);
   const [loading,setLoading]=useState(true),[registerLoading,setRegisterLoading]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [query,setQuery]=useState(''),[search,setSearch]=useState(''),[channelFilter,setChannelFilter]=useState('all'),[typeFilter,setTypeFilter]=useState('all'),[page,setPage]=useState(1);
+  const [receiptFilters,setReceiptFilters]=useState<ReceiptFilters>(EMPTY_RECEIPT_FILTERS),[appliedReceiptFilters,setAppliedReceiptFilters]=useState<ReceiptFilters>(EMPTY_RECEIPT_FILTERS),[receiptFilterError,setReceiptFilterError]=useState('');
   const [deskOpen,setDeskOpen]=useState(false),[channelOpen,setChannelOpen]=useState(false),[correction,setCorrection]=useState<Payment|null>(null);
   const registerRequest=useRef(0);
   const loadChannels=useCallback(async(id:string)=>{
@@ -37,10 +40,14 @@ export default function PaymentsClient(){
   },[]);
   const loadRegister=useCallback(async(id:string,periodId:string,term:string,channelCode:string,kind:string,pageNumber:number)=>{
     const request=++registerRequest.current;setRegisterLoading(true);setError('');
-    const params=new URLSearchParams({school_id:id,period_id:periodId,page:String(pageNumber),page_size:'25'});
+    const params=new URLSearchParams({school_id:id,period_id:periodId,page:String(pageNumber),page_size:'25',sort_by:appliedReceiptFilters.sortBy,sort_order:appliedReceiptFilters.sortOrder});
     if(term)params.set('q',term);
     if(channelCode!=='all')params.set('channel',channelCode);
     if(kind!=='all')params.set('transaction_type',kind);
+    if(appliedReceiptFilters.startDate)params.set('start_date',appliedReceiptFilters.startDate);
+    if(appliedReceiptFilters.endDate)params.set('end_date',appliedReceiptFilters.endDate);
+    if(appliedReceiptFilters.minAmount)params.set('min_amount',appliedReceiptFilters.minAmount);
+    if(appliedReceiptFilters.maxAmount)params.set('max_amount',appliedReceiptFilters.maxAmount);
     try{
       const response=await fetch(`${API}/api/v1/payments/register?${params.toString()}`,{cache:'no-store'});
       const body=await safeBody(response);
@@ -48,11 +55,16 @@ export default function PaymentsClient(){
       if(request===registerRequest.current)setRegister(body as RegisterPage);
     }catch(reason){if(request===registerRequest.current)setError(reason instanceof Error?reason.message:'Receipt register could not be loaded.');}
     finally{if(request===registerRequest.current)setRegisterLoading(false);}
-  },[]);
+  },[appliedReceiptFilters]);
   useEffect(()=>{let mounted=true;Promise.all([getPrimarySchool(),getSelectedPeriod()]).then(async([item,selected])=>{
     if(!mounted)return;setSchool(item);setPeriod(selected);await loadChannels(item.id);
   }).catch(reason=>{if(mounted)setError(reason instanceof Error?reason.message:'Payment desk could not be loaded.');}).finally(()=>{if(mounted)setLoading(false);});return()=>{mounted=false;};},[loadChannels]);
   useEffect(()=>{const timer=setTimeout(()=>{setSearch(query.trim());setPage(1);},300);return()=>clearTimeout(timer);},[query]);
+  useEffect(()=>{const timer=setTimeout(()=>{
+    if(receiptFilters.startDate&&receiptFilters.endDate&&receiptFilters.endDate<receiptFilters.startDate){setReceiptFilterError('End date must be on or after start date.');return;}
+    if(receiptFilters.minAmount!==''&&receiptFilters.maxAmount!==''&&Number(receiptFilters.minAmount)>Number(receiptFilters.maxAmount)){setReceiptFilterError('Minimum amount must not exceed maximum amount.');return;}
+    setReceiptFilterError('');setAppliedReceiptFilters(receiptFilters);setPage(1);
+  },300);return()=>clearTimeout(timer);},[receiptFilters]);
   useEffect(()=>{if(school&&period)void loadRegister(school.id,period.id,search,channelFilter,typeFilter,page);},[school,period,search,channelFilter,typeFilter,page,loadRegister]);
   async function refreshed(message:string){setNotice(message);if(school&&period)await loadRegister(school.id,period.id,search,channelFilter,typeFilter,page);}
   const totalPages=Math.max(1,Math.ceil((register?.total??0)/25));
@@ -69,13 +81,21 @@ export default function PaymentsClient(){
       <MetricCard icon={Undo2} label="Corrections" value={String(register?.summary.corrections??0)} note="All term refunds and reversals"/>
     </section>
     <section className="panel"><SectionHeader title="Receipt register" subtitle="Search every receipt in this term, including corrections and older transactions"/>
-      <RegisterFilters shown={registerLoading?0:register?.items.length??0} total={register?.total??0} active={Boolean(query||channelFilter!=='all'||typeFilter!=='all')} onReset={()=>{setQuery('');setSearch('');setChannelFilter('all');setTypeFilter('all');setPage(1);}}>
+      <RegisterFilters shown={registerLoading?0:register?.items.length??0} total={register?.total??0} active={Boolean(query||channelFilter!=='all'||typeFilter!=='all'||receiptFilters.startDate||receiptFilters.endDate||receiptFilters.minAmount||receiptFilters.maxAmount||receiptFilters.sortBy!=='received_at'||receiptFilters.sortOrder!=='desc')} onReset={()=>{setQuery('');setSearch('');setChannelFilter('all');setTypeFilter('all');setReceiptFilters(EMPTY_RECEIPT_FILTERS);setAppliedReceiptFilters(EMPTY_RECEIPT_FILTERS);setReceiptFilterError('');setPage(1);}}>
         <FilterSearch value={query} onChange={value=>setQuery(value.slice(0,100))} placeholder="Search receipt, learner or reference"/>
         <select className="select-control" aria-label="Payment channel" value={channelFilter} onChange={event=>{setChannelFilter(event.target.value);setPage(1);}}><option value="all">All channels</option>{channels.map(item=><option value={item.code} key={item.id}>{item.label}</option>)}</select>
         <select className="select-control" aria-label="Transaction type" value={typeFilter} onChange={event=>{setTypeFilter(event.target.value);setPage(1);}}><option value="all">Receipts and corrections</option><option value="receipt">Receipts only</option><option value="refund">Refunds</option><option value="reversal">Reversals</option></select>
+        <label className="register-date-filter">From (Uganda)<input className="select-control" type="date" value={receiptFilters.startDate} onChange={event=>setReceiptFilters(current=>({...current,startDate:event.target.value}))}/></label>
+        <label className="register-date-filter">To (Uganda)<input className="select-control" type="date" value={receiptFilters.endDate} onChange={event=>setReceiptFilters(current=>({...current,endDate:event.target.value}))}/></label>
+        <label className="register-amount-filter">Min UGX<input className="select-control" type="number" step="0.01" value={receiptFilters.minAmount} onChange={event=>setReceiptFilters(current=>({...current,minAmount:event.target.value}))}/></label>
+        <label className="register-amount-filter">Max UGX<input className="select-control" type="number" step="0.01" value={receiptFilters.maxAmount} onChange={event=>setReceiptFilters(current=>({...current,maxAmount:event.target.value}))}/></label>
+        <select className="select-control" aria-label="Sort receipts by" value={receiptFilters.sortBy} onChange={event=>setReceiptFilters(current=>({...current,sortBy:event.target.value as ReceiptFilters['sortBy']}))}><option value="received_at">Payment time</option><option value="amount">Amount</option></select>
+        <select className="select-control" aria-label="Receipt sort order" value={receiptFilters.sortOrder} onChange={event=>setReceiptFilters(current=>({...current,sortOrder:event.target.value as ReceiptFilters['sortOrder']}))}><option value="desc">Newest / highest first</option><option value="asc">Oldest / lowest first</option></select>
       </RegisterFilters>
+      {receiptFilterError&&<p className="form-error" role="alert">{receiptFilterError}</p>}
+      <p className="receipt-filter-note">Filters narrow the receipt register below. The summary cards above always show full-term totals.</p>
       <div className="table-wrap"><table className="data-table payment-register"><thead><tr><th>Receipt</th><th>Learner</th><th>Allocation</th><th>Channel</th><th>Amount</th><th>Status</th><th>Actions</th></tr></thead><tbody>
-        {registerLoading?<tr><td colSpan={7}>Loading receipts…</td></tr>:register?.items.map(item=><tr key={item.id}><td className="entity"><Link className="text-button" href={`/payments/${item.id}/receipt`}><strong>{item.receipt_no}</strong></Link><small>{item.external_reference}</small></td><td className="entity"><strong>{item.student_name}</strong><small>{item.admission_no}</small></td><td className="entity"><strong>{item.purpose}</strong><small>{item.allocations.map(allocation=>allocation.purpose).join(' · ')}</small></td><td>{item.channel.replaceAll('_',' ')}</td><td className={`amount ${Number(item.amount)<0?'negative':''}`}>{money(item.amount)}</td><td><Status tone={item.transaction_type==='receipt'?'success':'warning'}>{item.status==='reconciled'?'Posted':item.status.replaceAll('_',' ')}</Status></td><td><div className="row-actions"><Link className="text-button" href={`/payments/${item.id}/receipt`}>Receipt</Link>{item.transaction_type==='receipt'&&!['reversed','refunded'].includes(item.status)&&<button className="text-button danger" onClick={()=>setCorrection(item)}>Correct</button>}</div></td></tr>)}
+        {registerLoading?<tr><td colSpan={7}>Loading receipts…</td></tr>:register?.items.map(item=><tr key={item.id}><td className="entity"><Link className="text-button" href={`/payments/${item.id}/receipt`}><strong>{item.receipt_no}</strong></Link><small>{new Date(item.received_at).toLocaleString('en-UG',{timeZone:'Africa/Kampala',dateStyle:'medium',timeStyle:'short'})} EAT</small><small>{item.external_reference}</small></td><td className="entity"><strong>{item.student_name}</strong><small>{item.admission_no}</small></td><td className="entity"><strong>{item.purpose}</strong><small>{item.allocations.map(allocation=>allocation.purpose).join(' · ')}</small></td><td>{item.channel.replaceAll('_',' ')}</td><td className={`amount ${Number(item.amount)<0?'negative':''}`}>{money(item.amount)}</td><td><Status tone={item.transaction_type==='receipt'?'success':'warning'}>{item.status==='reconciled'?'Posted':item.status.replaceAll('_',' ')}</Status></td><td><div className="row-actions"><Link className="text-button" href={`/payments/${item.id}/receipt`}>Receipt</Link>{item.transaction_type==='receipt'&&!['reversed','refunded'].includes(item.status)&&<button className="text-button danger" onClick={()=>setCorrection(item)}>Correct</button>}</div></td></tr>)}
         {!registerLoading&&register?.items.length===0&&<tr><td colSpan={7}><div className="empty-register"><WalletCards/><strong>{register.total?'No receipts on this page':'No matching receipts'}</strong><span>{register.total?'Return to an earlier page.':'Change the filters or record a new payment.'}</span></div></td></tr>}
       </tbody></table></div>
       <div className="register-pagination" aria-label="Receipt pages"><span>Page {page} of {totalPages} · {register?.total??0} matching records</span><button type="button" className="btn" disabled={registerLoading||page<=1} onClick={()=>setPage(current=>current-1)}>Previous</button><button type="button" className="btn" disabled={registerLoading||page>=totalPages} onClick={()=>setPage(current=>current+1)}>Next</button></div>

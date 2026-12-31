@@ -5,6 +5,33 @@
   font-size: 11px;
   line-height: 1.5;
 }
+.report-centre .report-picker {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.report-centre .report-picker label:first-child {
+  grid-column: span 2;
+}
+.report-centre .report-picker button {
+  align-self: end;
+}
+.report-amount-hint {
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.report-pending-hint {
+  margin: 12px 0 0;
+  color: var(--text-secondary, #5b6470);
+  font-size: 0.88rem;
+}
+@media (max-width: 900px) {
+  .report-centre .report-picker { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .report-centre .report-picker { grid-template-columns: minmax(0, 1fr); }
+  .report-centre .report-picker label:first-child { grid-column: auto; }
+}
 .daily-report-table { min-width: 0; width: 100%; }
 .daily-report-table td:last-child { min-width: 0; white-space: nowrap; }
 .report-day-row { cursor: pointer; }

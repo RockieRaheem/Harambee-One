@@ -1,5 +1,5 @@
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -791,3 +791,60 @@ def test_receipt_register_paginates_all_period_rows_and_filters_server_side(
         ).status_code
         == 403
     )
+
+
+def test_receipt_register_filters_uganda_day_amount_and_order(payment_workspace) -> None:
+    engine, ids, client = payment_workspace
+    with Session(engine) as session:
+        for day, amount in ((10, Decimal("10")), (11, Decimal("20")), (12, Decimal("30"))):
+            payment = Payment(
+                school_id=ids["school"],
+                period_id=ids["period"],
+                receipt_no=f"FILTER-R-{day}",
+                external_reference=f"FILTER-S-{day}",
+                channel="cash",
+                amount=amount,
+                received_at=datetime(2027, 1, day, 22, 30, tzinfo=UTC),
+            )
+            session.add(payment)
+            session.flush()
+            session.add_all(
+                [
+                    PaymentAllocation(
+                        payment_id=payment.id,
+                        student_id=ids["learner"],
+                        allocation_type="fees",
+                        amount=amount,
+                    ),
+                    SettlementAnchor(
+                        payment_id=payment.id,
+                        commitment_hash=f"{day:064x}",
+                        status="pending",
+                    ),
+                ]
+            )
+        session.commit()
+
+    base = {"school_id": str(ids["school"]), "period_id": str(ids["period"])}
+    url = "/api/v1/payments/register"
+    latest = client.get(url, params=base)
+    assert latest.status_code == 200, latest.text
+    assert [item["amount"] for item in latest.json()["items"]] == ["30.00", "20.00", "10.00"]
+    day = client.get(
+        url, params={**base, "start_date": "2027-01-12", "end_date": "2027-01-12"}
+    )
+    assert day.status_code == 200, day.text
+    assert [item["amount"] for item in day.json()["items"]] == ["20.00"]
+    assert day.json()["summary"]["net_collected"] == "60.00"
+    amount = client.get(url, params={**base, "min_amount": "15", "max_amount": "25"})
+    assert amount.status_code == 200, amount.text
+    assert [item["amount"] for item in amount.json()["items"]] == ["20.00"]
+    oldest = client.get(url, params={**base, "sort_order": "asc"})
+    assert [item["amount"] for item in oldest.json()["items"]] == ["10.00", "20.00", "30.00"]
+    assert client.get(
+        url, params={**base, "start_date": "2027-01-13", "end_date": "2027-01-12"}
+    ).status_code == 422
+    assert client.get(
+        url, params={**base, "min_amount": "30", "max_amount": "10"}
+    ).status_code == 422
+    assert client.get(url, params={**base, "sort_by": "payer_name"}).status_code == 422

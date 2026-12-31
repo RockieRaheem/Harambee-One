@@ -4,6 +4,7 @@ import uuid
 from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -50,6 +51,16 @@ REPORT_CATALOG = [
         "collections_daily",
         "Daily collections",
         "Posted receipts, refunds and reversals grouped by Uganda business day.",
+    ),
+    (
+        "collections_weekly",
+        "Weekly collections",
+        "Posted receipts, refunds and reversals grouped by Uganda weeks starting Monday.",
+    ),
+    (
+        "collections_monthly",
+        "Monthly collections",
+        "Posted receipts, refunds and reversals grouped by Uganda calendar month.",
     ),
     ("collections_cashier", "Cashier collections", "Posted receipts grouped by cashier."),
     (
@@ -102,6 +113,26 @@ REPORT_CATALOG = [
 ]
 
 REPORT_META = {key: (title, description) for key, title, description in REPORT_CATALOG}
+AMOUNT_COLUMNS = {
+    "collections_daily": "amount",
+    "collections_weekly": "amount",
+    "collections_monthly": "amount",
+    "collections_cashier": "amount",
+    "collections_channel": "amount",
+    "collections_class": "amount",
+    "collections_stream": "amount",
+    "learner_balances": "closing",
+    "arrears_aging": "overdue",
+    "fee_categories": "assessed",
+    "requirements": "outstanding",
+    "adjustments": "amount",
+    "corrections": "amount",
+    "unidentified": "amount",
+    "reconciliation_variance": "variance",
+    "cash_up": "variance",
+    "deposits": "deposit",
+    "billing_vs_collection": "outstanding",
+}
 
 
 def _date_bounds(
@@ -187,6 +218,9 @@ def _report_payload(
     note: str | None = None,
 ) -> dict:
     title, description = REPORT_META[report_type]
+    amount_column = next(
+        (column for column in columns if column["key"] == AMOUNT_COLUMNS[report_type]), None
+    )
     return {
         "report_type": report_type,
         "title": title,
@@ -198,6 +232,7 @@ def _report_payload(
         "rows": rows,
         "metrics": metrics,
         "row_count": len(rows),
+        "amount_column": amount_column,
         "note": note,
     }
 
@@ -234,10 +269,17 @@ def _collection_report(
     ).all()
     if channel:
         payments = [row for row in payments if row[0].channel == channel]
+    def business_day(payment: Payment) -> date:
+        return _utc_datetime(payment.received_at).astimezone(KAMPALA).date()
+
     group_key = {
-        "collections_daily": lambda payment, learner: (
-            _utc_datetime(payment.received_at).astimezone(KAMPALA).date().isoformat()
-        ),
+        "collections_daily": lambda payment, learner: business_day(payment).isoformat(),
+        "collections_weekly": lambda payment, learner: (
+            business_day(payment) - timedelta(days=business_day(payment).weekday())
+        ).isoformat(),
+        "collections_monthly": lambda payment, learner: business_day(payment)
+        .replace(day=1)
+        .isoformat(),
         "collections_cashier": lambda payment, learner: payment.created_by or "System",
         "collections_channel": lambda payment, learner: payment.channel.replace("_", " ").title(),
         "collections_class": lambda payment, learner: learner["class"],
@@ -256,18 +298,23 @@ def _collection_report(
         {"group": item["group"], "receipts": len(item["receipts"]), "amount": item["amount"]}
         for item in grouped.values()
     ]
-    rows.sort(key=lambda item: item["group"])
     total = sum((item["amount"] for item in rows), ZERO)
     return (
         [
             {
                 "key": "group",
-                "label": "Date (Uganda)" if report_type == "collections_daily" else "Group",
+                "label": {
+                    "collections_daily": "Date (Uganda)",
+                    "collections_weekly": "Week starting Monday (Uganda)",
+                    "collections_monthly": "Month starting (Uganda)",
+                }.get(report_type, "Group"),
                 "format": "text",
             },
             {
                 "key": "receipts",
-                "label": "Transactions" if report_type == "collections_daily" else "Receipts",
+                "label": "Transactions"
+                if report_type in {"collections_daily", "collections_weekly", "collections_monthly"}
+                else "Receipts",
                 "format": "number",
             },
             {"key": "amount", "label": "Net collected", "format": "money"},
@@ -276,7 +323,9 @@ def _collection_report(
         [
             _money_metric("Net collected", total),
             _number_metric(
-                "Transactions" if report_type == "collections_daily" else "Receipts",
+                "Transactions"
+                if report_type in {"collections_daily", "collections_weekly", "collections_monthly"}
+                else "Receipts",
                 len(receipts),
             ),
         ],
@@ -294,13 +343,21 @@ def _centre_report(
     stream_id: uuid.UUID | None,
     channel: str | None,
     context: SchoolContext,
+    sort_by: str | None = None,
+    sort_order: Literal["asc", "desc"] = "desc",
+    min_amount: Decimal | None = None,
+    max_amount: Decimal | None = None,
 ) -> dict:
     if report_type not in REPORT_META:
         raise HTTPException(status_code=404, detail="Unknown report type")
     context.assert_school(school_id)
+    if any(value is not None and not value.is_finite() for value in (min_amount, max_amount)):
+        raise HTTPException(status_code=422, detail="Amount limits must be finite numbers")
+    if min_amount is not None and max_amount is not None and min_amount > max_amount:
+        raise HTTPException(status_code=422, detail="Minimum amount must not exceed maximum")
     period = resolve_period(session, school_id=school_id, period_id=period_id)
     start, end = _date_bounds(
-        start_date, end_date, timezone=KAMPALA if report_type == "collections_daily" else UTC
+        start_date, end_date, timezone=KAMPALA if report_type.startswith("collections_") else UTC
     )
     _validate_filters(session, school_id, class_id, stream_id)
     learners = _learner_context(session, school_id, period.id, class_id, stream_id)
@@ -767,6 +824,35 @@ def _centre_report(
             ]
     else:
         raise HTTPException(status_code=404, detail="Unknown report type")
+    column_map = {column["key"]: column for column in columns}
+    if sort_by and sort_by not in column_map:
+        raise HTTPException(status_code=422, detail="Choose a sortable column in this report")
+    amount_key = AMOUNT_COLUMNS[report_type]
+    if min_amount is not None or max_amount is not None:
+        rows = [
+            row for row in rows
+            if (min_amount is None or Decimal(str(row[amount_key])) >= min_amount)
+            and (max_amount is None or Decimal(str(row[amount_key])) <= max_amount)
+        ]
+        note = (
+            (note + " " if note else "")
+            + "Amount limits filter the listed rows and CSV only; summary cards show "
+            "the full selected date, class and channel scope."
+        )
+    selected_sort = sort_by or (
+        "group" if report_type in {"collections_daily", "collections_weekly", "collections_monthly"}
+        else "date" if "date" in column_map else None
+    )
+    if selected_sort:
+        sort_format = column_map[selected_sort]["format"]
+        rows.sort(
+            key=lambda row: (
+                Decimal(str(row[selected_sort]))
+                if sort_format in {"money", "number"}
+                else str(row[selected_sort] or "").casefold()
+            ),
+            reverse=sort_order == "desc",
+        )
     return _report_payload(report_type, columns, rows, metrics, start_date, end_date, note)
 
 
@@ -908,6 +994,10 @@ def report_centre(
     class_id: uuid.UUID | None = None,
     stream_id: uuid.UUID | None = None,
     channel: str | None = None,
+    sort_by: str | None = Query(default=None, max_length=50),
+    sort_order: Literal["asc", "desc"] = "desc",
+    min_amount: Decimal | None = None,
+    max_amount: Decimal | None = None,
     session: Session = Depends(get_session),
     context: SchoolContext = Depends(require_permission("reports:read")),
 ):
@@ -922,6 +1012,10 @@ def report_centre(
         stream_id,
         channel,
         context,
+        sort_by,
+        sort_order,
+        min_amount,
+        max_amount,
     )
 
 
@@ -935,6 +1029,10 @@ def export_report_centre(
     class_id: uuid.UUID | None = None,
     stream_id: uuid.UUID | None = None,
     channel: str | None = None,
+    sort_by: str | None = Query(default=None, max_length=50),
+    sort_order: Literal["asc", "desc"] = "desc",
+    min_amount: Decimal | None = None,
+    max_amount: Decimal | None = None,
     session: Session = Depends(get_session),
     context: SchoolContext = Depends(require_permission("reports:read")),
 ):
@@ -951,6 +1049,10 @@ def export_report_centre(
         stream_id,
         channel,
         context,
+        sort_by,
+        sort_order,
+        min_amount,
+        max_amount,
     )
     output = io.StringIO(newline="")
     writer = csv.writer(output)
